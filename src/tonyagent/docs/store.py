@@ -118,6 +118,20 @@ DROP_WITH_CONTENT: frozenset[str] = frozenset(
     }
 )
 
+#: The members of `DROP_WITH_CONTENT` that HTML defines as **void** -- one tag,
+#: no end tag, no children. They are dropped *alone*, and this set is the
+#: difference between that and deleting the rest of the document: drop mode is a
+#: nesting counter that comes down when the matching end tag arrives, and a void
+#: element never sends one, so a `<input>` mid-page used to leave the counter at
+#: 1 and discard everything behind it.
+#:
+#: `frame` is void in the HTML the sanitizer is written against even though the
+#: element is obsolete; `iframe`, `form`, `object` and the rest of the set are
+#: containers and keep their children's fate.
+VOID_DROP_TAGS: frozenset[str] = frozenset(
+    {"area", "base", "embed", "frame", "input", "link", "meta", "source"}
+)
+
 #: Tags that mean the same thing as an allowed one. Rewritten rather than
 #: unwrapped: `<b>bold</b>` losing its weight would be a silent loss of meaning,
 #: and a pasted document is full of them.
@@ -348,6 +362,11 @@ class _Sanitizer(HTMLParser):
                 self._drop_depth += 1
             return
         if lowered in DROP_WITH_CONTENT:
+            # A void element is dropped on its own. Entering drop mode for it
+            # would wait for an end tag that HTML never sends, and everything
+            # after the element would go with it -- see `VOID_DROP_TAGS`.
+            if lowered in VOID_DROP_TAGS:
+                return
             self._drop_depth = 1
             self._drop_tag = lowered
             return

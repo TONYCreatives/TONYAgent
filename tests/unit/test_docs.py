@@ -134,6 +134,57 @@ def test_an_unclosed_list_item_is_closed_where_a_browser_would_close_it(project)
     assert cleaned == "<ul><li>a</li><li>b</li></ul>"
 
 
+#: The members of `DROP_WITH_CONTENT` that HTML defines as **void**: they have no
+#: end tag and no children, ever. Kept here as data so the test below cannot drift
+#: from the set the sanitizer consults.
+VOID_DROP_TAGS = ("input", "meta", "link", "embed", "source", "area", "base", "frame")
+
+
+@pytest.mark.parametrize("tag", VOID_DROP_TAGS)
+def test_a_void_tag_cannot_swallow_the_document_behind_it(project, tag):
+    """A dropped leaf is one element, not the rest of the page.
+
+    **The bug this test was written against.** `_Sanitizer` entered drop mode on
+    any `DROP_WITH_CONTENT` tag and left it only when `handle_endtag` saw the
+    same name again. A void element never gets an end tag, so the depth counter
+    never came back down and every node after it was discarded:
+    `sanitize('<p>before</p><input><p>after</p>')` returned `'<p>before</p>'`.
+    The editor saves that string over the document, so the prose after a pasted
+    form control was deleted on save, silently, and reported as a success.
+    """
+    fragment = f"<p>before</p><{tag} x><h2>title</h2><p>after</p>"
+    cleaned = store.sanitize(fragment)
+    assert store.text_of(cleaned) == "before\ntitle\nafter"
+    assert f"<{tag}" not in cleaned
+    # Both blocks survive as blocks, not as text run together.
+    assert [block.tag for block in store.split_blocks(cleaned)] == ["p", "h2", "p"]
+
+
+def test_a_void_tag_between_two_blocks_keeps_both_blocks(project):
+    """The smallest reproduction: a `<meta>` at the top must not eat the `<h2>`."""
+    cleaned = store.sanitize("<p>a</p><meta x><h2>t</h2>")
+    assert cleaned == "<p>a</p>\n<h2>t</h2>"
+
+
+@pytest.mark.parametrize("tag", ("embed", "input"))
+def test_a_self_closed_void_tag_is_dropped_alone(project, tag):
+    """`<embed/>` takes the `handle_startendtag` path and lands on the same rule."""
+    cleaned = store.sanitize(f"<p>before</p><{tag}/><p>after</p>")
+    assert cleaned == "<p>before</p>\n<p>after</p>"
+
+
+def test_a_drop_tag_that_does_have_an_end_tag_still_drops_its_content(project):
+    """The fix narrows drop mode to the void tags; it does not empty the set.
+
+    `<form>` is the case that would regress if the leaf rule were applied to every
+    member of `DROP_WITH_CONTENT`: its children are a document of their own and
+    must go with it.
+    """
+    cleaned = store.sanitize("<p>keep</p><form><p>gone</p></form><p>also kept</p>")
+    assert "gone" not in cleaned
+    assert store.text_of(cleaned) == "keep\nalso kept"
+
+
 # --- blocks ----------------------------------------------------------------------
 
 
