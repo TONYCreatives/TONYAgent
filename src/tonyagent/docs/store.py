@@ -306,6 +306,8 @@ class DocSummary:
 
     path: str
     title: str
+    #: UTF-8 bytes of the sanitized fragment, the same unit `MAX_DOC_BYTES`
+    #: refuses in -- see `Doc.to_dict`, which reports the same figure.
     chars: int
     words: int
     updated_at: float
@@ -361,7 +363,11 @@ class Doc:
             "path": self.path,
             "title": self.title,
             "html": self.html,
-            "chars": len(self.html),
+            # UTF-8 bytes, not codepoints: this is the unit `MAX_DOC_BYTES`
+            # refuses in, so the number a reader sees is the number the limit is
+            # expressed in. A document of `é` and emoji reports twice the
+            # codepoint count and can be refused while "chars" still looked safe.
+            "chars": len(self.html.encode("utf-8")),
             "words": len(self.text.split()),
             "updated_at": self.updated_at,
             # Superseded versions the ring still holds -- not writes since the
@@ -996,7 +1002,7 @@ def list_docs() -> list[DocSummary]:
             DocSummary(
                 path=relative(path),
                 title=title_of(fragment) or path.stem.replace("-", " ").title(),
-                chars=len(fragment),
+                chars=len(fragment.encode("utf-8")),
                 words=len(text.split()),
                 updated_at=path.stat().st_mtime,
             )

@@ -542,6 +542,42 @@ async def test_the_create_tool_reports_an_oversized_body_rather_than_writing(pro
     assert list(project.rglob("*.html")) == []
 
 
+def test_chars_counts_the_bytes_the_cap_counts(project):
+    """`chars` is UTF-8 bytes, because that is the unit `MAX_DOC_BYTES` refuses.
+
+    A count in codepoints and a cap in bytes are two honest names for different
+    measures, and the mismatch only bites in one direction: a document of `é` and
+    emoji can report a comfortable character count and still be refused. The
+    number a user sees should be the number the limit is expressed in.
+    """
+    doc = store.create_doc("Bytes", "<p>café 🙂</p>")
+    reply = store.read_doc(doc.path).to_dict()
+    assert reply["chars"] == len(reply["html"].encode("utf-8"))
+    assert reply["chars"] > len(reply["html"]), "the sample is not multibyte"
+
+    row = next(summary for summary in store.list_docs() if summary.path == doc.path)
+    assert row.chars == reply["chars"], "the list row and the head disagree"
+
+
+def test_the_size_a_user_sees_is_the_size_the_cap_refuses(project):
+    """Half a million `é` is a million bytes: under the cap, twice the codepoints.
+
+    The refused write is the same measure one step further -- the sentence the
+    user gets names the byte figure the reply was already reporting.
+    """
+    body = "<p>" + ("é" * 500_000) + "</p>"
+    doc = store.create_doc("Wide", body)
+    reply = store.read_doc(doc.path).to_dict()
+    assert len(reply["html"]) < 520_000, "codepoints are not what is being counted"
+    assert 999_000 <= reply["chars"] <= store.MAX_DOC_BYTES
+
+    over = "<p>" + ("é" * (store.MAX_DOC_BYTES // 2 + 1)) + "</p>"
+    with pytest.raises(store.DocError) as failure:
+        store.save_doc(doc.path, over)
+    assert "That is 1.0 MB" in str(failure.value)
+    assert len(over.encode("utf-8")) > store.MAX_DOC_BYTES > len(over)
+
+
 def test_undoing_nothing_is_refused(project):
     doc = store.create_doc("Notes")
     with pytest.raises(store.DocError) as failure:
