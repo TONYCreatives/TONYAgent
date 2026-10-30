@@ -254,6 +254,38 @@ def test_the_sanitizer_answers_the_shapes_both_implementations_share(project):
         assert store.sanitize(cleaned) == cleaned, shape["name"]
 
 
+def test_the_fixture_pins_the_void_boundary(project):
+    """The three boundary shapes say *words separated*, not just "some string".
+
+    An expectation is trustworthy when its content can be checked as well as its
+    provenance: the element is gone, the words on either side are both there, and
+    the text reads as two words (or two blocks). This is the case round 3's
+    divergence was about -- the core inserting a boundary the window did not --
+    so the fixture now states it in the forms the core actually produces.
+    """
+    boundary = {
+        shape["name"]: shape
+        for shape in _shapes()
+        if shape["name"].startswith(("void input between", "self-closed input between"))
+    }
+    assert len(boundary) == 3, sorted(boundary)
+
+    between_words = boundary["void input between words is a boundary"]
+    assert between_words["expected"] == "<p>a b</p>"
+    assert "input" not in between_words["expected"]
+    assert store.text_of(between_words["expected"]) == "a b"
+
+    closed = boundary["self-closed input between words is a boundary"]
+    assert closed["expected"] == "<p>a b</p>"
+    assert store.text_of(closed["expected"]) == "a b"
+
+    # Between two blocks there is nothing to separate: the boundary lands in stray
+    # text, which normalisation drops, so the expectation must show no space.
+    between_blocks = boundary["void input between blocks adds no space"]
+    assert between_blocks["expected"] == "<p>a</p>\n<p>b</p>"
+    assert " " not in between_blocks["expected"].replace("\n", "")
+
+
 class _AllowListAudit(HTMLParser):
     """Every tag and attribute in a fixture's expected string."""
 

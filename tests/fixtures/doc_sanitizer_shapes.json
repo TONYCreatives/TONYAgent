@@ -198,5 +198,20 @@
     "name": "headings close an open paragraph",
     "input": "<p>text<h2>title</h2>",
     "expected": "<p>text</p>\n<h2>title</h2>"
+  },
+  {
+    "name": "void input between words is a boundary",
+    "input": "<p>a<input>b</p>",
+    "expected": "<p>a b</p>"
+  },
+  {
+    "name": "void input between blocks adds no space",
+    "input": "<p>a</p><input><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "self-closed input between words is a boundary",
+    "input": "<p>a<input/>b</p>",
+    "expected": "<p>a b</p>"
   }
 ]
