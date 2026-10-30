@@ -458,9 +458,26 @@ export interface CoreMethods {
   "docs.save": { path: string; html: string };
   "docs.delete": { path: string };
   /**
+   * One document's superseded versions, newest first.
+   *
+   * The ring used to ride on every `docs.save` and `docs.read` reply, so an
+   * autosave in a large document paid for the whole history. It is a read of its
+   * own now: `docs.save`/`read`/`undo` answer the document head with
+   * `history_count` and `latest_revision` (no markup), and the html of a
+   * superseded version is only fetched when something is actually going to show
+   * or restore it.
+   *
+   * The window has no caller for it yet -- nothing in the UI reaches past the
+   * newest revision, and Undo asks `docs.undo` for the newest without naming an
+   * id. It is on the surface because the shape is the contract: anything that
+   * later wants to preview or pick a version reads it from here rather than from
+   * a save reply, which is what the split exists to prevent.
+   */
+  "docs.history": { path: string };
+  /**
    * Put back a version the last write replaced.
    *
-   * `revision` names one from `docs.read`'s reply; absent means the most
+   * `revision` names one from `docs.history`'s reply; absent means the most
    * recent, which is what the page's Undo button sends. Recorded as a write of
    * its own, so undoing an undo works.
    */

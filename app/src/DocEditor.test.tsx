@@ -269,6 +269,39 @@ describe("the document surface", () => {
     assert.equal(one(container, ".doc-notice"), null);
   });
 
+  test("a head-shaped reply says who wrote just as a ring-shaped one does", async () => {
+    // The core answers a document head now: `history_count` and a
+    // `latest_revision` without markup, and no `revisions` array at all. The
+    // bar has to read that shape as readily as the old one, or the window needs
+    // its core and its reply version to agree -- which is a deployment order
+    // nobody can promise.
+    const container = await render(
+      editor({
+        doc: docReply({
+          revisions: undefined,
+          history_count: 3,
+          latest_revision: { id: "r3", at: 3, source: "agent", title: "Plan" },
+        }),
+      }),
+    );
+    const notice = one(container, ".doc-notice");
+    assert.ok(notice, "an agent edit went unannounced on a head-shaped reply");
+    assert.match(notice!.textContent ?? "", /assistant edited this document/);
+  });
+
+  test("a head with no history behind it says nothing", async () => {
+    // What `docs.save` answers when the write created no revision: no ring, no
+    // newest revision, nothing to announce and nothing to undo. The page must
+    // read that without falling over.
+    const container = await render(
+      editor({
+        doc: docReply({ revisions: undefined, history_count: 0, latest_revision: null }),
+      }),
+    );
+    assert.equal(one(container, ".doc-notice"), null);
+    assert.equal(one(container, ".doc-surface")!.innerHTML, "<h1>Plan</h1><p>Ship it.</p>");
+  });
+
   test("undo asks the app rather than editing the page itself", async () => {
     let undone = 0;
     const container = await render(

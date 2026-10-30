@@ -31,6 +31,7 @@ import {
   format,
   insertHtml,
   isSafeHref,
+  lastWriter,
   normalizeMarkup,
   wordCount,
   type DocReply,
@@ -158,8 +159,13 @@ export function DocEditor({
    * the toolbar can name them. It is not derived from the event stream: a
    * reload (or a second window) has no events to read, and the file's own
    * history is the durable answer.
+   *
+   * `lastWriter` reads it from either reply shape -- `latest_revision` on a core
+   * that sends the head, `revisions[0]` on one that still sends the ring -- so
+   * this component does not care which core it is talking to, and neither does
+   * the Undo beside it: that asks the app, which sends `docs.undo` with no id.
    */
-  const latest = doc?.revisions?.[0];
+  const latest = lastWriter(doc);
   const agentWrote = latest?.source === "agent" || latest?.source === "restore";
 
   const emit = useCallback(() => {

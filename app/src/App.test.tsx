@@ -1974,6 +1974,103 @@ describe("Code mode takes over the window", () => {
     assert.ok(reads > 1, "the core was never asked what the document says now");
   });
 
+  test("the page works against a core that answers the head, not the ring", async () => {
+    // The frozen wire change: `docs.read`/`docs.save`/`docs.undo` answer the
+    // document *head* -- `history_count` and a `latest_revision` with no
+    // markup -- and no `revisions` array at all. The window must not need its
+    // core to be the same vintage as itself: the two halves ship separately.
+    const head = (html: string, source = "user") => ({
+      path: DOC_PATH,
+      title: "Plan",
+      html,
+      text: "Plan",
+      chars: html.length,
+      words: 4,
+      updated_at: 1,
+      history_count: 1,
+      latest_revision: { id: "r1", at: 1, source, title: "Plan" },
+    });
+    const { container, transport } = await mountDocs({
+      "docs.read": head("<h1>Plan</h1><p>Ship it.</p>"),
+      "docs.save": (request: { params: { html: string } }) => head(request.params.html),
+    });
+
+    await switchTo(container, "Docs");
+    await wait(40);
+    await click(one(container, ".docrow-open")!);
+    await wait(40);
+    assert.match(one(container, ".doc-surface")!.innerHTML, /Ship it\./);
+    // A user's own write, in the head shape, is not an agent edit: no bar.
+    assert.equal(one(container, ".doc-notice"), null, "a user's save was announced as the agent's");
+
+    await act(async () => {
+      const surface = one(container, ".doc-surface")!;
+      surface.innerHTML = "<h1>Plan</h1><p>Changed.</p>";
+      surface.dispatchEvent(new domWindow.Event("input", { bubbles: true }));
+    });
+    await wait(900);
+
+    const saved = transport.sent.filter((request) => request.method === "docs.save").pop();
+    assert.ok(saved, "typing never reached the core");
+    // And the reply it took its next state from was a head, so the page is not
+    // quietly depending on a ring that is no longer sent.
+    assert.equal(one(container, ".doc")!.getAttribute("data-state"), "saved");
+    assert.equal(one(container, ".doc-notice"), null);
+    assert.equal(one(container, ".doc-head-state")!.textContent, "Saved");
+  });
+
+  test("an agent's edit announced from a head-shaped reply", async () => {
+    // The reload after `doc.changed` is the other reply the split changed: the
+    // newest revision arrives as `latest_revision`, without its html.
+    let reads = 0;
+    const head = (html: string, source: string) => ({
+      path: DOC_PATH,
+      title: "Plan",
+      html,
+      text: "Plan",
+      chars: html.length,
+      words: 4,
+      updated_at: 1,
+      history_count: 1,
+      latest_revision: { id: "r1", at: 1, source, title: "Plan" },
+    });
+    const { container, transport } = await mountDocs({
+      "docs.read": () => {
+        reads += 1;
+        return reads > 1
+          ? head("<h1>Plan</h1><p>Rewritten by the assistant.</p>", "agent")
+          : head("<h1>Plan</h1><p>Ship it.</p>", "restore");
+      },
+    });
+
+    await switchTo(container, "Docs");
+    await wait(40);
+    await click(one(container, ".docrow-open")!);
+    await wait(40);
+    assert.ok(one(container, ".doc-notice"), "a restored version went unannounced");
+
+    await push(() => {
+      transport.emit({
+        event: true,
+        type: "doc.changed",
+        seq: 1,
+        turn_id: "turn-1",
+        payload: { path: DOC_PATH, title: "Plan", source: "agent" },
+      } as CoreEvent);
+    });
+    await wait(60);
+
+    assert.match(
+      one(container, ".doc-surface")!.innerHTML,
+      /Rewritten by the assistant\./,
+      "the page did not redraw from a head-shaped reply",
+    );
+    assert.match(
+      one(container, ".doc-notice")!.textContent ?? "",
+      /assistant edited this document/,
+    );
+  });
+
   test("the trajectory tab shows the raw traffic, full width", async () => {
     const { container } = await mount();
 

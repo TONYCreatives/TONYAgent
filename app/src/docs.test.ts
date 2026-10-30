@@ -20,12 +20,14 @@ import {
   canonicalForm,
   docName,
   isSafeHref,
+  lastWriter,
   normalizeMarkup,
   relativeTime,
   sanitizeHtml,
   textOf,
   titleOf,
   wordCount,
+  type DocReply,
 } from "./docs.js";
 
 describe("the sanitizer", () => {
@@ -164,6 +166,53 @@ describe("what the list and the header read off a document", () => {
     assert.equal(relativeTime(now - 7200, now), "2h");
     assert.equal(relativeTime(now - 172800, now), "2d");
     assert.equal(relativeTime(now + 500, now), "just now");
+  });
+});
+
+describe("who wrote last, in either reply shape", () => {
+  const base: DocReply = {
+    path: "docs/plan.html",
+    title: "Plan",
+    html: "<p>x</p>",
+    text: "x",
+    chars: 1,
+    words: 1,
+    updated_at: 1,
+  };
+
+  test("a ring-shaped reply is read from its newest entry", () => {
+    const doc: DocReply = {
+      ...base,
+      revisions: [
+        { id: "r2", at: 2, source: "agent", title: "Plan", html: "<p>before</p>" },
+        { id: "r1", at: 1, source: "user", title: "Plan", html: "<p>older</p>" },
+      ],
+    };
+    assert.equal(lastWriter(doc)?.source, "agent");
+    assert.equal(lastWriter(doc)?.id, "r2");
+  });
+
+  test("a head-shaped reply is read from latest_revision", () => {
+    const doc: DocReply = {
+      ...base,
+      history_count: 2,
+      latest_revision: { id: "r2", at: 2, source: "restore", title: "Plan" },
+    };
+    assert.equal(lastWriter(doc)?.source, "restore");
+    // And a head wins over a ring if a core ever sends both, because the head is
+    // the field the split made authoritative.
+    const both: DocReply = {
+      ...doc,
+      revisions: [{ id: "r1", at: 1, source: "user", title: "Plan", html: "<p>old</p>" }],
+    };
+    assert.equal(lastWriter(both)?.source, "restore");
+  });
+
+  test("no history at all is nothing, rather than a guess", () => {
+    assert.equal(lastWriter(null), null);
+    assert.equal(lastWriter(base), null);
+    assert.equal(lastWriter({ ...base, history_count: 0, latest_revision: null }), null);
+    assert.equal(lastWriter({ ...base, revisions: [] }), null);
   });
 });
 

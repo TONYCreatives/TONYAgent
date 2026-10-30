@@ -149,7 +149,23 @@ const UNWRAP_BLOCKS: ReadonlySet<string> = new Set([
 /** Link schemes a document may carry. No `data:`, no `javascript:`. */
 const SAFE_SCHEMES: ReadonlySet<string> = new Set(["", "http", "https", "mailto"]);
 
-/** One document as `docs.read` and `docs.save` reply with it. */
+/**
+ * One document as `docs.read`, `docs.save` and `docs.undo` reply with it.
+ *
+ * **The head, not the history.** These replies carry the document and a pointer
+ * to its newest revision; the ring itself is a separate read (`docs.history`).
+ * It used to travel on every reply, which meant an autosave in a 25 KB document
+ * cost a megabyte of JSON and a full ring at the cap cost 40 MiB per keystroke
+ * burst of writing.
+ *
+ * **Two shapes, on purpose.** A core from before the split answers `revisions`
+ * (every entry, with its `html`); one after it answers `history_count` and
+ * `latest_revision` (the newest entry without its `html`). Both are accepted, so
+ * this window works against either and no ordering is required between the two
+ * halves of the change. Read "who wrote last" through `lastWriter` rather than
+ * off either field, so the two spellings cannot be remembered differently in two
+ * places.
+ */
 export interface DocReply {
   path: string;
   title: string;
@@ -158,7 +174,12 @@ export interface DocReply {
   chars: number;
   words: number;
   updated_at: number;
-  revisions: DocRevision[];
+  /** The whole ring, on a core that still sends it. */
+  revisions?: DocRevision[];
+  /** How many superseded versions exist. Absent on a core that predates the split. */
+  history_count?: number;
+  /** The newest superseded version, without its `html`. `null` when there is none. */
+  latest_revision?: DocRevisionHead | null;
 }
 
 /** One superseded version. `html` is what "Undo" would bring back. */
@@ -168,6 +189,28 @@ export interface DocRevision {
   source: string;
   title: string;
   html: string;
+}
+
+/** A revision without its markup: who wrote, when, and what it was called. */
+export type DocRevisionHead = Omit<DocRevision, "html">;
+
+/** `docs.history`'s reply: the ring for one document, newest first. */
+export interface DocHistoryReply {
+  path: string;
+  revisions: DocRevision[];
+}
+
+/**
+ * Who made the last write to a document, in either reply shape.
+ *
+ * `latest_revision` when the core sends a head, otherwise the newest entry of
+ * the ring it still sends, otherwise nothing. The notice bar reads this rather
+ * than either field: the two cores agree about who wrote, and only about how
+ * they say it.
+ */
+export function lastWriter(doc: DocReply | null): DocRevisionHead | null {
+  if (!doc) return null;
+  return doc.latest_revision ?? doc.revisions?.[0] ?? null;
 }
 
 /** One row of the document list. */
