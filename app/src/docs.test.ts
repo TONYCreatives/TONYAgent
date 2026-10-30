@@ -13,9 +13,11 @@
 
 import "./test-dom.js";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
+  canonicalForm,
   docName,
   isSafeHref,
   normalizeMarkup,
@@ -134,6 +136,22 @@ describe("what the list and the header read off a document", () => {
     assert.equal(wordCount(""), 0);
   });
 
+  test("a list is one line per item, as the core reads it", () => {
+    // The window broke on top-level blocks only, so a list was joined by its
+    // inline content and this counted as the single word "alphabeta" -- while
+    // the list rows beside the page showed the core's two.
+    assert.equal(textOf("<ul><li>alpha</li><li>beta</li></ul>"), "alpha\nbeta");
+    assert.equal(wordCount("<ul><li>alpha</li><li>beta</li></ul>"), 2);
+    // An ordered list is the same thing, and a nested list is still lines.
+    assert.equal(textOf("<ol><li>one</li><li>two</li></ol>"), "one\ntwo");
+    assert.equal(
+      textOf("<ul><li>a<ul><li>b</li></ul></li></ul>"),
+      "a\nb",
+    );
+    // A blank line between two blocks is not a word, and neither is a <br>.
+    assert.equal(wordCount("<p>a<br>b</p>"), 2);
+  });
+
   test("a path is shown as a name, without its folder or extension", () => {
     assert.equal(docName("docs/q3-report.html"), "q3 report");
     assert.equal(docName("docs/plan.html"), "plan");
@@ -148,3 +166,62 @@ describe("what the list and the header read off a document", () => {
     assert.equal(relativeTime(now + 500, now), "just now");
   });
 });
+
+/*
+ * The shapes both sanitizers must answer the same way.
+ *
+ * `tests/fixtures/doc_sanitizer_shapes.json` is read by the Python suite and by
+ * this one, and it is the only thing stopping the two allow-lists drifting
+ * apart again: `store.py` and `docs.ts` are the same tables written twice, and
+ * they had already diverged on the void tags, on list breaks and on `portal`.
+ *
+ * Frozen schema: a top-level array of `{name, input, expected}`.
+ *
+ * The comparison is `canonicalForm(sanitizeHtml(input))` against
+ * `canonicalForm(expected)`: the fixture holds the core's *stored* form -- blocks
+ * joined with a newline, a top-level run of text wrapped in a `<p>` -- and the
+ * window's sanitizer answers the shape the DOM needs. Only the joining differs,
+ * and `expected` is deliberately **not** put through `sanitizeHtml`: a form
+ * comparison where both sides share the allow-list would hide the very
+ * divergence this fixture exists to catch.
+ *
+ * One attribute is stripped from the window's side: it marks a refused link
+ * `data-broken-link` (`docs.ts`) so `docs.css` can show it as a dead link, where
+ * the core drops the target silently. The decision -- refuse the target, keep
+ * the words -- is identical, and the marker never reaches disk because the core
+ * rebuilds the fragment without it. That is the only known spelling difference,
+ * and it is named here rather than hidden in the comparison.
+ */
+const SHAPES = new URL("../../tests/fixtures/doc_sanitizer_shapes.json", import.meta.url);
+
+interface Shape {
+  name: string;
+  input: string;
+  expected: string;
+}
+
+/** This window's half of a shape, in the fixture's form, without its link marker. */
+function ours(input: string): string {
+  return canonicalForm(sanitizeHtml(input)).replace(/ data-broken-link="1"/g, "");
+}
+
+describe("the shared sanitizer shapes", () => {
+  test(
+    "every shape is answered the way the core answers it",
+    {
+      skip: existsSync(SHAPES) ? false : "fixture not yet landed by the core pass",
+    },
+    () => {
+      const shapes = JSON.parse(readFileSync(SHAPES, "utf8")) as Shape[];
+      assert.ok(shapes.length > 0, "the fixture carries no shapes");
+      for (const shape of shapes) {
+        assert.equal(
+          ours(shape.input),
+          canonicalForm(shape.expected),
+          `${shape.name}: sanitizeHtml(${JSON.stringify(shape.input)}) = ${JSON.stringify(sanitizeHtml(shape.input))}`,
+        );
+      }
+    },
+  );
+});
+

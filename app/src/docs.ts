@@ -273,28 +273,18 @@ function copyNode(node: Node, target: Node): void {
 }
 
 /**
- * `fragment` in the form the core would store it, for comparing two documents.
+ * `fragment` with every top-level run of text in a paragraph, blocks joined by a
+ * newline -- the shape the core's `sanitize` normalizes to.
  *
- * **Why the echo guard cannot compare the strings it has.** The surface is
- * `contentEditable`, so what it emits is the browser's markup: `execCommand("bold")`
- * produces `<b>`, Enter produces a `<div>`, and neither is what the core writes.
- * The core aliases `<b>` to `<strong>` and normalizes every top-level run of text
- * into a `<p>`. So the guard's two sides -- what this component emitted and what
- * the save reply came back with -- are *the same document* in different
- * spellings, and comparing them raw made the guard miss, reassign the page mid
- * typing and throw the caret to the top.
- *
- * This is the comparison form, not a second sanitizer: it runs `sanitizeHtml`
- * first (so the allow-list is applied by the code that already owns it) and then
- * applies the one normalization the browser needs and the core does -- a
- * top-level run of text becomes a paragraph, and empty paragraphs and
- * whitespace-only gaps between blocks are dropped. Both sides go through it, so
- * the *content* still has to match: a document whose text, marks or blocks
- * differ does not normalize to the same string.
+ * **No sanitizer runs here, on purpose.** This is the *form* comparison and the
+ * fixture test's canonicalizer, so a fragment that has already been sanitized
+ * must not be sanitized a second time on its way in: if both sides of a
+ * comparison went through the allow-list, one wrong table would drop the same
+ * element from each side and the divergence it should reveal would vanish.
  */
-export function normalizeMarkup(fragment: string): string {
+export function canonicalForm(fragment: string): string {
   const source = scratch();
-  source.innerHTML = sanitizeHtml(fragment);
+  source.innerHTML = fragment;
   const pieces: string[] = [];
   let stray: string[] = [];
 
@@ -310,12 +300,36 @@ export function normalizeMarkup(fragment: string): string {
       stray.push(node.nodeValue ?? "");
       return;
     }
-    if (node.nodeType !== node.ELEMENT_NODE) return; // comments never survive the sanitizer
+    if (node.nodeType !== node.ELEMENT_NODE) return; // comments are not a document
     flush();
     pieces.push((node as HTMLElement).outerHTML);
   });
   flush();
   return pieces.join("\n");
+}
+
+/**
+ * `fragment` in the form the core would store it, for comparing two documents.
+ *
+ * **Why the echo guard cannot compare the strings it has.** The surface is
+ * `contentEditable`, so what it emits is the browser's markup: `execCommand("bold")`
+ * produces `<b>`, Enter produces a `<div>`, and neither is what the core writes.
+ * The core aliases `<b>` to `<strong>` and normalizes every top-level run of text
+ * into a `<p>`. So the guard's two sides -- what this component emitted and what
+ * the save reply came back with -- are *the same document* in different
+ * spellings, and comparing them raw made the guard miss, reassign the page mid
+ * typing and throw the caret to the top.
+ *
+ * This is the comparison form, not a second sanitizer: it runs `sanitizeHtml`
+ * first (so the allow-list is applied by the code that already owns it) and then
+ * `canonicalForm`, which is the one normalization the browser needs and the core
+ * does. Both sides go through it, so the *content* still has to match: a
+ * document whose text, marks or blocks differ does not normalize to the same
+ * string. An empty paragraph or a whitespace-only gap between blocks is not
+ * content -- the core does not store either.
+ */
+export function normalizeMarkup(fragment: string): string {
+  return canonicalForm(sanitizeHtml(fragment));
 }
 
 /** Text as the serializer writes it, so an entity is escaped exactly once. */
@@ -325,52 +339,61 @@ function escapeText(text: string): string {
   return holder.innerHTML;
 }
 
-/** The readable text of a fragment, one line per block. */
+/**
+ * Tags that are a line of their own in a document's text.
+ *
+ * The same set the core breaks on (`_TextReader.BLOCK_BREAKS` in
+ * `docs/store.py`), plus `<hr>`/`<br>`: it is what makes the window's word count
+ * agree with the core's. `li` is the one that used to be missing -- the window
+ * only broke on *top-level* blocks, so a list was joined by its inline content
+ * and `<ul><li>alpha</li><li>beta</li></ul>` counted as one word, "alphabeta",
+ * while the list rows beside it showed the core's two.
+ */
+const LINE_BREAKS: ReadonlySet<string> = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "HR",
+  "BR",
+]);
+
+/**
+ * The readable text of a fragment, one line per block.
+ *
+ * Breaks are emitted *around* every line-breaking element rather than between
+ * "blocks", because a list item is not a top-level element: `<li>` is inside
+ * `<ul>`, and a walk that only looks at the top level never sees it. Empty lines
+ * that fall out of the doubling (a `<li>` already begins a line after `</li>`)
+ * are dropped, which is what the core does too.
+ */
 export function textOf(fragment: string): string {
   const container = scratch();
   container.innerHTML = fragment;
-  const lines: string[] = [];
+  const parts: string[] = [];
 
-  /** Everything inside one block, joined: a paragraph is one line, not four. */
-  const inline = (node: Node, acc: string[]): void => {
+  const walk = (node: Node): void => {
     if (node.nodeType === node.TEXT_NODE) {
-      acc.push(node.nodeValue ?? "");
+      parts.push(node.nodeValue ?? "");
       return;
     }
-    if (node.nodeType !== node.ELEMENT_NODE) return;
-    const element = node as HTMLElement;
-    if (element.tagName === "BR") {
-      acc.push("\n");
-      return;
-    }
-    node.childNodes.forEach((child) => inline(child, acc));
+    if (node.nodeType !== node.ELEMENT_NODE) return; // comments carry no prose
+    const breaks = LINE_BREAKS.has((node as HTMLElement).tagName.toUpperCase());
+    if (breaks) parts.push("\n");
+    node.childNodes.forEach(walk);
+    if (breaks) parts.push("\n");
   };
 
-  const visit = (node: Node): void => {
-    if (node.nodeType === node.TEXT_NODE) {
-      const text = (node.nodeValue ?? "").replace(/\s+/g, " ").trim();
-      if (text) lines.push(text);
-      return;
-    }
-    if (node.nodeType !== node.ELEMENT_NODE) return;
-    const element = node as HTMLElement;
-    const tag = element.tagName.toUpperCase();
-    if (tag === "BR") return;
-    if (BLOCK_TAGS.has(tag)) {
-      const acc: string[] = [];
-      inline(element, acc);
-      for (const line of acc.join("").split("\n")) {
-        const text = line.replace(/\s+/g, " ").trim();
-        if (text) lines.push(text);
-      }
-      return;
-    }
-    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text) lines.push(text);
-  };
-
-  container.childNodes.forEach(visit);
-  return lines.join("\n");
+  container.childNodes.forEach(walk);
+  return parts
+    .join("")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** Word count, as the list and the header show it. */
