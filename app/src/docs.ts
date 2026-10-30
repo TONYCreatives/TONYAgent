@@ -91,7 +91,29 @@ const DROP_WITH_CONTENT: ReadonlySet<string> = new Set([
   "SLOT",
 ]);
 
-/** Tags that mean the same thing as an allowed one. See the Python twin. */
+/**
+ * Tags dropped **alone**, without their content and without entering drop mode.
+ *
+ * A void element never gets an end tag, so waiting for one would swallow the
+ * rest of the document -- the truncation `docs/store.py` had. They are a subset
+ * of `DROP_WITH_CONTENT` on purpose: `<script>` and `<form>` are dropped as a
+ * span and are *not* a word boundary in the core either, and the two sanitizers
+ * have to agree on that as much as on the tags themselves.
+ */
+const VOID_DROP_TAGS: ReadonlySet<string> = new Set([
+  "AREA",
+  "BASE",
+  "EMBED",
+  "FRAME",
+  "INPUT",
+  "LINK",
+  "META",
+  "SOURCE",
+]);
+
+/**
+ * Tags that mean the same thing as an allowed one. See the Python twin.
+ */
 const ALIASES: Readonly<Record<string, string>> = {
   B: "strong",
   I: "em",
@@ -274,15 +296,48 @@ export function sanitizeHtml(fragment: string): string {
   const source = scratch();
   source.innerHTML = fragment;
   const target = scratch();
-  copyChildren(source, target);
+  copyChildren(source, target, true);
   return target.innerHTML;
 }
 
-function copyChildren(source: Node, target: Node): void {
-  source.childNodes.forEach((child) => copyNode(child, target));
+function copyChildren(source: Node, target: Node, root = false): void {
+  source.childNodes.forEach((child) => copyNode(child, target, root));
 }
 
-function copyNode(node: Node, target: Node): void {
+/**
+ * Whether the rebuild still needs a word boundary where a dropped element was.
+ *
+ * The core decides this by looking at the last character of its output buffer
+ * (`_space`, `store.py:411-417`), and the buffer is not the same thing as the
+ * visible text: an element that has been opened but not filled already ends in
+ * `>`, which is not whitespace. So a dropped element at the *start* of a block is
+ * a boundary too (`<p><input>a</p>` -> `'<p> a</p>'`), and one after a closing
+ * tag is as well (`<p><em>a</em><input>b</p>` -> `'<p><em>a</em> b</p>'`). Both
+ * are the core's answers, measured, and this follows them rather than tidying
+ * the difference away -- a sanitizer that is *nearly* the core's is the drift the
+ * shared fixture exists to catch.
+ *
+ * The top level is the one place the answer is not the buffer's, because the core
+ * writes that space into stray text and `_normalise` then discards it: between
+ * two blocks the core's own output has no space at all. So at the top level this
+ * inserts one only where it would survive -- between two runs of text, which is
+ * the only place a dropped element could have glued two words together.
+ */
+function boundaryNeeded(node: Node, target: Node, root: boolean): boolean {
+  const last = target.lastChild;
+  if (!last) {
+    // Nothing written: no boundary to make at the top level. Inside an element
+    // the opening tag is already in the buffer, so it counts as output.
+    if (root) return false;
+  } else if (last.nodeType === last.TEXT_NODE) {
+    if (/[ \n\t]$/.test(last.nodeValue ?? "")) return false; // already separated
+  }
+  if (!root) return true; // an element ends with its closing `>`, never whitespace
+  const next = node.nextSibling;
+  return !!next && next.nodeType === next.TEXT_NODE && !/^[ \n\t]/.test(next.nodeValue ?? "");
+}
+
+function copyNode(node: Node, target: Node, root: boolean): void {
   if (node.nodeType === node.TEXT_NODE) {
     target.appendChild(document.createTextNode(node.nodeValue ?? ""));
     return;
@@ -290,7 +345,25 @@ function copyNode(node: Node, target: Node): void {
   if (node.nodeType !== node.ELEMENT_NODE) return; // comments, processing instructions
   const element = node as HTMLElement;
   const tag = element.tagName.toUpperCase();
-  if (DROP_WITH_CONTENT.has(tag)) return;
+  if (DROP_WITH_CONTENT.has(tag)) {
+    /*
+     * A dropped element is still a *boundary*.
+     *
+     * It sits between two runs of text that were separate words on the page that
+     * was copied, so `<p>a<input>b</p>` is "a b" and not "ab". The core fixed
+     * exactly this (`store.py:414-422`); without it a document pasted from a page
+     * with a form control in the prose came back with two words glued together,
+     * and the header's count and the paste's plain text were both wrong.
+     *
+     * Only the void tags: a `<script>` or a `<form>` is dropped as a span, and
+     * the core does not treat one as a boundary either. Where the two would
+     * disagree the fixture goes red, which is the point of having it.
+     */
+    if (VOID_DROP_TAGS.has(tag) && boundaryNeeded(node, target, root)) {
+      target.appendChild(document.createTextNode(" "));
+    }
+    return;
+  }
 
   // Uppercased because the alias table's *values* are lower-case tag names: a
   // comparison against the upper-case sets has to happen in one case, and this

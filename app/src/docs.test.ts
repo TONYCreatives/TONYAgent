@@ -109,6 +109,64 @@ describe("the sanitizer", () => {
     assert.equal(textOf(sanitizeHtml("<p>Hi<div>there</div></p>")), "Hi\nthere");
   });
 
+  test("a dropped element still separates the words around it", () => {
+    // The core had exactly this defect and fixed it at `store.py:414-422`: an
+    // element the reader never sees still sits *between* two words, so
+    // `<p>a<input>b</p>` must not become "ab". The window returned for a dropped
+    // element with no boundary at all, so the two sanitizers disagreed on the
+    // one thing a shared fixture is meant to keep them agreeing about.
+    //
+    // The rule is the core's, including the three edges that are easy to get
+    // wrong: a boundary unless the output already ends in whitespace, a boundary
+    // even when the dropped element is first or last inside a block (the core's
+    // buffer already holds that block's opening tag), and no boundary for a
+    // *non-void* drop tag -- `<script>`, `<style>`, `<form>` -- which the core
+    // drops as a span and does not treat as a boundary.
+    //
+    // Seven of the eight, not all eight: `<frame>` is the one the DOM parser
+    // never delivers. The HTML parsing rules ignore a `frame` start tag in a body
+    // context (it belongs to a frameset), so `<p>a<frame>b</p>` arrives here as
+    // two merged text nodes and there is no element to put a boundary beside --
+    // pinned below rather than papered over by editing the string before it is
+    // parsed.
+    for (const tag of ["input", "meta", "link", "embed", "source", "area", "base"]) {
+      assert.equal(sanitizeHtml(`<p>a<${tag}>b</p>`), "<p>a b</p>", `${tag} glued two words`);
+    }
+    // The divergence that is the parser's, not this function's: no text is lost,
+    // and no browser renders a boundary here either. The core's `html.parser`
+    // does see the tag, so the two disagree on this one shape and it is reported
+    // rather than hidden.
+    assert.equal(sanitizeHtml("<p>a<frame>b</p>"), "<p>ab</p>");
+    assert.equal(sanitizeHtml("<p>a<input/>b</p>"), "<p>a b</p>");
+    assert.equal(sanitizeHtml("<p>a<embed />b</p>"), "<p>a b</p>");
+    assert.equal(sanitizeHtml("<p>one two<input>three four</p>"), "<p>one two three four</p>");
+    assert.equal(sanitizeHtml("<p>ship<input>it</p>"), "<p>ship it</p>");
+    assert.equal(sanitizeHtml("<ul><li>a<input>b</li></ul>"), "<ul><li>a b</li></ul>");
+
+    // Already separated: no second space. Already at the edge: the core's
+    // buffer rule still writes one, and this window follows it rather than
+    // tidying the difference away.
+    assert.equal(sanitizeHtml("<p>a <input>b</p>"), "<p>a b</p>");
+    assert.equal(sanitizeHtml("<p>a<input> b</p>"), "<p>a  b</p>");
+    assert.equal(sanitizeHtml("<p>a<input> <input>b</p>"), "<p>a  b</p>");
+    assert.equal(sanitizeHtml("<p><input>a</p>"), "<p> a</p>");
+    assert.equal(sanitizeHtml("<p>a<input></p>"), "<p>a </p>");
+
+    // An element on the far side is no reason to skip the boundary: the core
+    // checks its buffer, and a closing tag does not end in whitespace.
+    assert.equal(sanitizeHtml("<p><em>a</em><input>b</p>"), "<p><em>a</em> b</p>");
+    assert.equal(sanitizeHtml("<p>a<input><em>b</em></p>"), "<p>a <em>b</em></p>");
+    assert.equal(sanitizeHtml("<p>a<span><input></span>b</p>"), "<p>a b</p>");
+
+    // The two shapes that must *not* gain a space: a non-void drop tag (the core
+    // does not treat one as a boundary either) and `<br>`/`<hr>`, which are kept
+    // rather than dropped.
+    assert.equal(sanitizeHtml("<p>a<script>x</script>b</p>"), "<p>ab</p>");
+    assert.equal(sanitizeHtml("<p>a<style>p{}</style>b</p>"), "<p>ab</p>");
+    assert.equal(sanitizeHtml("<p>a<br>b</p>"), "<p>a<br>b</p>");
+    assert.equal(sanitizeHtml("<p>a</p><hr>"), "<p>a</p><hr>");
+  });
+
   test("only the markup a document is made of is kept", () => {
     const cleaned = sanitizeHtml(
       "<h2>Section</h2><p>x</p><ul><li>a</li></ul><blockquote>q</blockquote>" +
