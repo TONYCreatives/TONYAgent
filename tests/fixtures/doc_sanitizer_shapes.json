@@ -1,0 +1,202 @@
+[
+  {
+    "name": "alias b is strong",
+    "input": "<p>a <b>bold</b> b</p>",
+    "expected": "<p>a <strong>bold</strong> b</p>"
+  },
+  {
+    "name": "alias i is em",
+    "input": "<p><i>it</i></p>",
+    "expected": "<p><em>it</em></p>"
+  },
+  {
+    "name": "alias strike and del are s",
+    "input": "<p><strike>old</strike><del>gone</del></p>",
+    "expected": "<p><s>old</s><s>gone</s></p>"
+  },
+  {
+    "name": "alias h4 h5 h6 are h3",
+    "input": "<h4>Four</h4><h5>Five</h5><h6>Six</h6>",
+    "expected": "<h3>Four</h3>\n<h3>Five</h3>\n<h3>Six</h3>"
+  },
+  {
+    "name": "alias kbd is code",
+    "input": "<p><kbd>Ctrl</kbd></p>",
+    "expected": "<p><code>Ctrl</code></p>"
+  },
+  {
+    "name": "span is unwrapped with no space",
+    "input": "<p>Ship <span>it</span>.</p>",
+    "expected": "<p>Ship it.</p>"
+  },
+  {
+    "name": "div keeps the block break",
+    "input": "<p>x</p><div>y</div>",
+    "expected": "<p>x</p>\n<p>y</p>"
+  },
+  {
+    "name": "nested unknown tags keep the text",
+    "input": "<div><span><custom><b>x</b></custom></span></div>",
+    "expected": "<strong>x</strong>"
+  },
+  {
+    "name": "table is flattened to its text",
+    "input": "<table><tr><td>a</td><td>b</td></tr></table>",
+    "expected": "<p>a b</p>"
+  },
+  {
+    "name": "script is dropped with its content",
+    "input": "<p>a</p><script>alert(1)</script><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "style is dropped with its content",
+    "input": "<style>p{color:red}</style><p>keep</p>",
+    "expected": "<p>keep</p>"
+  },
+  {
+    "name": "form drops its children",
+    "input": "<p>a</p><form><p>gone</p></form><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "svg is dropped with its content",
+    "input": "<svg><text>x</text></svg><p>y</p>",
+    "expected": "<p>y</p>"
+  },
+  {
+    "name": "template keeps nothing",
+    "input": "<template><p>hidden</p></template><p>visible</p>",
+    "expected": "<p>visible</p>"
+  },
+  {
+    "name": "iframe with srcdoc keeps nothing",
+    "input": "<iframe srcdoc='<script>alert(1)</script>'></iframe><p>after</p>",
+    "expected": "<p>after</p>"
+  },
+  {
+    "name": "void input is dropped alone",
+    "input": "<p>a</p><input type='text'><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void meta is dropped alone",
+    "input": "<p>a</p><meta charset='utf-8'><h2>t</h2>",
+    "expected": "<p>a</p>\n<h2>t</h2>"
+  },
+  {
+    "name": "void link is dropped alone",
+    "input": "<p>a</p><link rel='x'><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void embed is dropped alone",
+    "input": "<p>a</p><embed><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void source is dropped alone",
+    "input": "<p>a</p><source><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void area is dropped alone",
+    "input": "<p>a</p><area><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void base is dropped alone",
+    "input": "<p>a</p><base href='x'><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "void frame is dropped alone",
+    "input": "<p>a</p><frame><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "self-closed embed is dropped alone",
+    "input": "<p>a</p><embed/><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "entities survive the round trip",
+    "input": "<p>a &amp; b &lt;tag&gt;</p>",
+    "expected": "<p>a &amp; b &lt;tag&gt;</p>"
+  },
+  {
+    "name": "an escaped tag stays text",
+    "input": "&lt;script&gt;alert(1)&lt;/script&gt;",
+    "expected": "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>"
+  },
+  {
+    "name": "stray text becomes a paragraph",
+    "input": "just words",
+    "expected": "<p>just words</p>"
+  },
+  {
+    "name": "an empty paragraph is dropped",
+    "input": "<p>a</p><p> </p><p>b</p>",
+    "expected": "<p>a</p>\n<p>b</p>"
+  },
+  {
+    "name": "br and hr survive",
+    "input": "<p>a<br>b</p><hr>",
+    "expected": "<p>a<br>b</p>\n<hr>"
+  },
+  {
+    "name": "a comment is dropped",
+    "input": "<p>a<!-- note -->b</p>",
+    "expected": "<p>ab</p>"
+  },
+  {
+    "name": "a javascript href loses its target",
+    "input": "<p><a href='javascript:alert(1)'>x</a></p>",
+    "expected": "<p><a>x</a></p>"
+  },
+  {
+    "name": "a tab-split scheme loses its target",
+    "input": "<p><a href='java\tscript:alert(1)'>x</a></p>",
+    "expected": "<p><a>x</a></p>"
+  },
+  {
+    "name": "an entity-smuggled scheme loses its target",
+    "input": "<p><a href='&#106;avascript:alert(1)'>x</a></p>",
+    "expected": "<p><a>x</a></p>"
+  },
+  {
+    "name": "a data href loses its target",
+    "input": "<p><a href='data:text/html,<script>'>x</a></p>",
+    "expected": "<p><a>x</a></p>"
+  },
+  {
+    "name": "an https href survives",
+    "input": "<p><a href='https://example.com/x'>x</a></p>",
+    "expected": "<p><a href=\"https://example.com/x\">x</a></p>"
+  },
+  {
+    "name": "a mailto href survives",
+    "input": "<p><a href='mailto:a@example.com'>x</a></p>",
+    "expected": "<p><a href=\"mailto:a@example.com\">x</a></p>"
+  },
+  {
+    "name": "a relative href survives",
+    "input": "<p><a href='docs/plan.html'>x</a></p>",
+    "expected": "<p><a href=\"docs/plan.html\">x</a></p>"
+  },
+  {
+    "name": "an attribute on a paragraph is dropped",
+    "input": "<p onclick='alert(1)' style='color:red'>x</p>",
+    "expected": "<p>x</p>"
+  },
+  {
+    "name": "unclosed list items close like a browser",
+    "input": "<ul><li>a<li>b</ul>",
+    "expected": "<ul><li>a</li><li>b</li></ul>"
+  },
+  {
+    "name": "headings close an open paragraph",
+    "input": "<p>text<h2>title</h2>",
+    "expected": "<p>text</p>\n<h2>title</h2>"
+  }
+]
