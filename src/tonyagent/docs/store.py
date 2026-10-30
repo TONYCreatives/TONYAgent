@@ -370,9 +370,13 @@ class Doc:
             "chars": len(self.html.encode("utf-8")),
             "words": len(self.text.split()),
             "updated_at": self.updated_at,
-            # Superseded versions the ring still holds -- not writes since the
-            # document was created. Eviction means a long session reports 40,
-            # which is the number of versions the window can actually act on.
+            # `history_count` is **retention**, not a lifetime tally: the number of
+            # superseded versions the ring still holds for this document, capped
+            # by HISTORY_DEPTH (40) and by the byte budgets. Forty-two writes
+            # report 40, because 40 is the number of versions the window can
+            # actually act on -- a lifetime counter would only tell a reader that
+            # edits they can no longer undo once existed, which is the opposite of
+            # useful. It equals `len(revisions_for(path))` by construction.
             "history_count": len(self.revisions),
             # No html: the window reads the newest revision's `source` to say who
             # last wrote the page ("the assistant edited this document"), and a

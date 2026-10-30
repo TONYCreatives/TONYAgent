@@ -459,6 +459,24 @@ def test_the_ring_is_bounded(project):
     assert len(store.revisions_for(doc.path)) == store.HISTORY_DEPTH
 
 
+def test_history_count_is_retention_not_a_lifetime_tally(project):
+    """Forty-two writes report 40, and that is the field's meaning.
+
+    `history_count` is what the ring still holds, so it is also what Undo can
+    step through. A counter of writes since creation would report 42 and tell a
+    reader that ten edits they can no longer reach once existed -- a number that
+    is true and useless, next to one that is the truth of the surface.
+    """
+    doc = store.create_doc("Counts")
+    for index in range(42):
+        store.save_doc(doc.path, f"<p>edit {index}</p>")
+    reply = store.read_doc(doc.path).to_dict()
+    assert reply["history_count"] == store.HISTORY_DEPTH == 40
+    assert reply["history_count"] == len(store.revisions_for(doc.path))
+    # The distinction made concrete: 42 writes happened, 40 are retained.
+    assert reply["history_count"] < 42
+
+
 def _held() -> int:
     """Every byte the rings are holding, summed independently of the counter."""
     return sum(
