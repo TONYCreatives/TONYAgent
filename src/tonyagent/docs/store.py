@@ -31,6 +31,17 @@ just watched the agent rewrite a paragraph can get it back without a git
 checkout, and persisting it would put a second copy of every document in the
 project for a feature whose useful life is the next few minutes. The window says
 "this session" for the same reason.
+
+**Bounded by bytes, not only by count.** Forty versions is a bound on how far
+back you can walk, not on how much memory a session can retain: forty copies of
+a one-megabyte document is forty megabytes for a single file, and a project with
+several such documents would hold gigabytes while nobody was looking. So the ring
+carries two byte budgets as well. `HISTORY_BYTES_PER_DOC` is 8 MiB (eight
+full-size versions, or many hundreds of ordinary ones) so one document cannot
+monopolise the process; `HISTORY_BYTES_TOTAL` is 64 MiB across every document
+open in the session, which is the figure that makes "a long session cannot retain
+gigabytes" true rather than hoped for. Both evict oldest-first, and the evicted
+version is the one a user is least likely to want.
 """
 
 from __future__ import annotations
@@ -59,8 +70,19 @@ MAX_DOC_BYTES = 1_048_576
 
 #: How many superseded versions are kept per document. Enough to walk back a
 #: turn's worth of edits; small enough that a long session cannot grow without
-#: bound (40 x 1 MB is already the whole budget).
+#: bound by *count*. The byte budgets below are what bound it by size -- see the
+#: module docstring.
 HISTORY_DEPTH = 40
+
+#: Total superseded bytes retained for one document: eight full-size versions.
+#: A document at the 1 MB ceiling keeps eight steps back, an ordinary 20 KB
+#: document keeps all forty.
+HISTORY_BYTES_PER_DOC = 8 * 1_048_576
+
+#: Total superseded bytes retained across every document in the process. The
+#: ring is in memory, so this is the number that decides whether a long session
+#: is a few megabytes or a few gigabytes.
+HISTORY_BYTES_TOTAL = 64 * 1_048_576
 
 EXTENSION = ".html"
 
@@ -257,6 +279,13 @@ class Revision:
     source: str
     title: str
     html: str
+    #: Where this revision sits in the write order of the whole process. The
+    #: ring evicts by this, not by `at`: two writes can share a float timestamp,
+    #: and "the oldest revision anywhere" has to be one answer.
+    seq: int = 0
+    #: The html's size in UTF-8 bytes, kept so the byte budgets do not re-encode
+    #: a megabyte on every write.
+    size: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -735,13 +764,18 @@ def _unique_path(folder: Path, slug: str) -> Path:
 #: module docstring for why this is not on disk.
 _HISTORY: dict[str, deque[Revision]] = {}
 _NEXT_REVISION = 0
+#: Superseded html held right now, in UTF-8 bytes, across every document. Run
+#: as a counter rather than summed on demand: a save is on the typing path and
+#: a sum over every ring would re-measure megabytes per keystroke burst.
+_HISTORY_BYTES = 0
 
 
 def reset_history() -> None:
     """Forget every revision. The tests use it; nothing in the app does."""
-    global _NEXT_REVISION
+    global _NEXT_REVISION, _HISTORY_BYTES
     _HISTORY.clear()
     _NEXT_REVISION = 0
+    _HISTORY_BYTES = 0
 
 
 def revisions_for(path: str) -> list[Revision]:
@@ -749,8 +783,49 @@ def revisions_for(path: str) -> list[Revision]:
     return list(reversed(_HISTORY.get(path, deque())))
 
 
+def history_bytes() -> int:
+    """How many superseded bytes the process is holding. For tests and reports."""
+    return _HISTORY_BYTES
+
+
+def _drop_oldest(ring: deque[Revision]) -> None:
+    """Evict one revision from the front of `ring`, keeping the byte counter true."""
+    global _HISTORY_BYTES
+    dropped = ring.popleft()
+    _HISTORY_BYTES -= dropped.size
+
+
+def _trim_document(path: str, ring: deque[Revision]) -> None:
+    """Hold one document inside `HISTORY_BYTES_PER_DOC`, oldest first."""
+    total = sum(revision.size for revision in ring)
+    while ring and total > HISTORY_BYTES_PER_DOC:
+        total -= ring[0].size
+        _drop_oldest(ring)
+
+
+def _trim_total() -> None:
+    """Hold the process inside `HISTORY_BYTES_TOTAL`, oldest revision anywhere.
+
+    Scans the rings for the earliest surviving `seq`, which is cheap at these
+    sizes (a session holds tens of documents, not thousands) and is the only
+    eviction order that is fair across documents: trimming the document being
+    typed in would throw away the version the user is most likely to want back.
+    """
+    while _HISTORY_BYTES > HISTORY_BYTES_TOTAL:
+        oldest_path = ""
+        oldest_seq = None
+        for path, ring in _HISTORY.items():
+            if not ring:
+                continue
+            if oldest_seq is None or ring[0].seq < oldest_seq:
+                oldest_seq, oldest_path = ring[0].seq, path
+        if oldest_seq is None:
+            return  # nothing left to evict; the counter is already zero
+        _drop_oldest(_HISTORY[oldest_path])
+
+
 def _record(path: str, fragment: str, source: str) -> Revision:
-    global _NEXT_REVISION
+    global _NEXT_REVISION, _HISTORY_BYTES
     _NEXT_REVISION += 1
     revision = Revision(
         id=f"r{_NEXT_REVISION}",
@@ -758,9 +833,18 @@ def _record(path: str, fragment: str, source: str) -> Revision:
         source=source,
         title=title_of(fragment),
         html=fragment,
+        seq=_NEXT_REVISION,
+        size=len(fragment.encode("utf-8")),
     )
     ring = _HISTORY.setdefault(path, deque(maxlen=HISTORY_DEPTH))
+    if len(ring) == ring.maxlen:
+        # `deque(maxlen=...)` will drop the front itself; take the bytes off the
+        # counter first or the eviction is invisible to it.
+        _HISTORY_BYTES -= ring[0].size
     ring.append(revision)
+    _HISTORY_BYTES += revision.size
+    _trim_document(path, ring)
+    _trim_total()
     return revision
 
 
@@ -806,6 +890,22 @@ def _read_fragment(target: Path) -> str:
     except UnicodeDecodeError:
         raise DocError(f"{target.name} is not a text document") from None
     return raw
+
+
+def _refuse_oversized(content: str) -> None:
+    """Raise `DocError` if `content` is over `MAX_DOC_BYTES`.
+
+    Called before anything is written, from both the create and the save path.
+    A ceiling that only one of the two writers enforces is not a ceiling: a
+    single `doc_create` with a large body used to walk past the limit the save
+    path checks, and every save in that document was then pathological.
+    """
+    encoded = len(content.encode("utf-8"))
+    if encoded > MAX_DOC_BYTES:
+        raise DocError(
+            f"That is {encoded / (1024 * 1024):.1f} MB, over the "
+            f"{MAX_DOC_BYTES // (1024 * 1024)} MB limit for one document."
+        )
 
 
 def _doc_from(path: Path, fragment: str) -> Doc:
@@ -866,14 +966,20 @@ def create_doc(title: str, body: str = "") -> Doc:
 
     The heading is written rather than derived on read, so the file on disk says
     what the document is called even before anything is typed into it.
+
+    Composed and checked before `docs_dir(create=True)` runs, so a body over the
+    ceiling leaves no folder, no temporary file and no document behind -- the
+    refusal has to leave the project exactly as it was or the next attempt
+    collides with a file nobody meant to create.
     """
     name = title.strip() or "Untitled document"
-    folder = docs_dir(create=True)
-    target = _unique_path(folder, _slug(name))
     body_fragment = sanitize(body)
     fragment = f"<h1>{_html.escape(name, quote=False)}</h1>"
     if body_fragment:
         fragment = f"{fragment}\n{body_fragment}"
+    _refuse_oversized(fragment)
+    folder = docs_dir(create=True)
+    target = _unique_path(folder, _slug(name))
     _atomic_write(target, fragment)
     return _doc_from(target, fragment)
 
@@ -890,12 +996,7 @@ def save_doc(path: str, fragment: str, source: str = "user") -> Doc:
     if not target.exists():
         raise DocError(f"No document at {path}")
     cleaned = sanitize(fragment)
-    encoded = cleaned.encode("utf-8")
-    if len(encoded) > MAX_DOC_BYTES:
-        raise DocError(
-            f"That is {len(encoded) / (1024 * 1024):.1f} MB, over the "
-            f"{MAX_DOC_BYTES // (1024 * 1024)} MB limit for one document."
-        )
+    _refuse_oversized(cleaned)
     before = sanitize(_read_fragment(target))
     if before == cleaned:
         # A save that changes nothing is not a revision. The window autosaves on
@@ -914,6 +1015,7 @@ def delete_doc(path: str) -> str:
     agent was asked to remove and a document the user meant to keep look the same
     the moment after it happens, and only one of those is recoverable.
     """
+    global _HISTORY_BYTES
     target = _confine(path)
     if target.suffix.lower() != EXTENSION:
         raise DocError(f"Not a document: {path}")
@@ -925,7 +1027,11 @@ def delete_doc(path: str) -> str:
         raise DocError("Deleting a document needs send2trash, which is not installed") from None
     name = relative(target)
     send2trash.send2trash(str(target))
-    _HISTORY.pop(name, None)
+    # The bytes go with the ring: a delete that left them counted would make the
+    # total budget believe the session holds a document it can no longer evict.
+    forgotten = _HISTORY.pop(name, None)
+    if forgotten:
+        _HISTORY_BYTES -= sum(revision.size for revision in forgotten)
     return name
 
 

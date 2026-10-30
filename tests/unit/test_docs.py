@@ -423,6 +423,89 @@ def test_the_ring_is_bounded(project):
     assert len(store.revisions_for(doc.path)) == store.HISTORY_DEPTH
 
 
+def _held() -> int:
+    """Every byte the rings are holding, summed independently of the counter."""
+    return sum(
+        revision.size
+        for ring in store._HISTORY.values()
+        for revision in ring
+    )
+
+
+def test_the_ring_is_bounded_by_bytes_as_well_as_by_versions(project, monkeypatch):
+    """Forty versions of a big document is forty documents' worth of memory.
+
+    Count alone does not bound anything a user would notice: the ring used to
+    keep 40 copies of whatever it was told to keep, so one megabyte of writing
+    could retain 40 MB for the rest of the session. The per-document budget
+    evicts oldest-first and the counter stays true to what is actually held.
+    """
+    monkeypatch.setattr(store, "HISTORY_BYTES_PER_DOC", 900)
+    doc = store.create_doc("Bytes")
+    for index in range(6):
+        store.save_doc(doc.path, f"<p>{'y' * 300}{index}</p>")
+    held = store.revisions_for(doc.path)
+    assert len(held) < 6, "the byte budget did not evict anything"
+    assert len(held) >= 1, "the budget evicted the version the user needs"
+    assert sum(revision.size for revision in held) <= 900
+    assert store.history_bytes() == _held()
+
+
+def test_the_total_history_budget_holds_across_documents(project, monkeypatch):
+    """The ceiling is the session's, not one document's: this is what stops
+    a project of many documents from retaining gigabytes while nobody looks."""
+    monkeypatch.setattr(store, "HISTORY_BYTES_TOTAL", 1200)
+    first = store.create_doc("First")
+    second = store.create_doc("Second")
+    for index in range(4):
+        store.save_doc(first.path, f"<p>{'a' * 300}{index}</p>")
+        store.save_doc(second.path, f"<p>{'b' * 300}{index}</p>")
+    assert store.history_bytes() <= 1200
+    assert store.history_bytes() == _held()
+    # Eviction is oldest-first across the session, so neither document is wiped
+    # to make room for the other.
+    assert store.revisions_for(first.path)
+    assert store.revisions_for(second.path)
+
+
+def test_deleting_a_document_returns_its_bytes_to_the_budget(project):
+    """A delete that left the bytes counted would strand room nobody can reclaim."""
+    doc = store.create_doc("Gone", "<p>one</p>")
+    store.save_doc(doc.path, "<p>two</p>")
+    assert store.history_bytes() > 0
+    try:
+        store.delete_doc(doc.path)
+    except store.DocError as exc:  # no recycle bin on this machine
+        pytest.skip(str(exc))
+    assert store.history_bytes() == 0
+
+
+def test_a_create_cannot_exceed_the_ceiling(project):
+    """The cap used to live on the save path only, so one create walked past it.
+
+    `MAX_DOC_BYTES` is what keeps a document inside what a provider will accept
+    and what the window can move across a pipe. `save_doc` enforced it and
+    `create_doc` did not, which meant a single tool call could produce a document
+    every later save would struggle with.
+    """
+    body = "<p>" + ("x" * (store.MAX_DOC_BYTES + 1)) + "</p>"
+    with pytest.raises(store.DocError) as failure:
+        store.create_doc("Oversized", body)
+    assert "MB limit" in str(failure.value)
+    # And nothing was left behind: not the document, not the folder.
+    assert list(project.rglob("*.html")) == []
+    assert not (project / "docs").exists()
+
+
+async def test_the_create_tool_reports_an_oversized_body_rather_than_writing(project):
+    """The tool answers in the model's language, and the project stays untouched."""
+    body = "<p>" + ("x" * (store.MAX_DOC_BYTES + 1)) + "</p>"
+    result = await call_tool("doc_create", title="Huge", body=body)
+    assert result.status is ToolResultStatus.ERROR
+    assert "MB limit" in (result.error or "")
+    assert list(project.rglob("*.html")) == []
+
+
 def test_undoing_nothing_is_refused(project):
     doc = store.create_doc("Notes")
     with pytest.raises(store.DocError) as failure:
