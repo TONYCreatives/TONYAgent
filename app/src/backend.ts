@@ -38,6 +38,15 @@ export type EventType =
   | "tool.started"
   | "tool.completed"
   | "tool.failed"
+  /**
+   * A document in the Docs workspace changed.
+   *
+   * Emitted by the core's `doc_*` tools while a turn is still running, so the
+   * page on screen can redraw when the assistant edits it rather than when the
+   * turn ends. `payload.source` says who wrote -- "agent", "user" or "restore" --
+   * which is how the page tells an incoming edit from the echo of its own save.
+   */
+  | "doc.changed"
   | "confirmation.requested"
   | "confirmation.resolved"
   | "user.asked"
@@ -433,6 +442,29 @@ export interface CoreMethods {
    * is what the next message tells the model.
    */
   "files.write": { path: string; content: string };
+  /**
+   * Documents: the Docs workspace's reads and writes.
+   *
+   * A document is `docs/<slug>.html` in the project folder -- the same file the
+   * agent's `doc_*` tools write -- so these are the window's own writes, with
+   * the same standing as `files.write` and the same reason for not being
+   * confirmation-gated: a person typing in the page in front of them is the act
+   * the gate protects. `docs.create` names no path at all: the file is the
+   * store's to name, inside `docs/`, so the window cannot ask for one elsewhere.
+   */
+  "docs.list": Record<string, never>;
+  "docs.read": { path: string };
+  "docs.create": { title: string; body?: string };
+  "docs.save": { path: string; html: string };
+  "docs.delete": { path: string };
+  /**
+   * Put back a version the last write replaced.
+   *
+   * `revision` names one from `docs.read`'s reply; absent means the most
+   * recent, which is what the page's Undo button sends. Recorded as a write of
+   * its own, so undoing an undo works.
+   */
+  "docs.undo": { path: string; revision?: string };
 }
 
 /**

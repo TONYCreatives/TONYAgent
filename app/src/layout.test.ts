@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Layout rules jsdom cannot measure.
  *
  * Everything below is a *cascade* decision rather than a rendering one: which
@@ -665,7 +665,7 @@ describe("the palette is ours", () => {
   });
 
   test("signal carries the live state, legibly, on every surface it lands on", () => {
-    // §5.1's table, asserted rather than quoted: `--signal` is small text on
+    // 짠5.1's table, asserted rather than quoted: `--signal` is small text on
     // the pane (8px spine nodes) and on chips, so it holds the 4.5 floor
     // everywhere it can land. Pin the values, not just the floor -- a drift
     // of 0.1 is a different hue, and the table is the contract.
@@ -2840,3 +2840,97 @@ describe("every anchored menu is placed by measurement", () => {
     );
   });
 });
+
+
+/**
+ * The Docs workspace: Code's shape, and one deliberate difference.
+ *
+ * Both workspaces are a list of the project's things, a surface in the middle
+ * and the assistant at the right, so the grid and its thresholds are the same
+ * numbers. What is *not* the same is what happens when the assistant has to
+ * float: a file is read in fragments and Code lets the panel sit over it, while
+ * a document is read as lines that run on. These tests pin that difference,
+ * because it is the kind of thing a later symmetry pass would "fix".
+ */
+describe("the Docs workspace", () => {
+  /** Every `@container (max-width: 1247px)` block, in cascade order. */
+  const containers = [...SOURCE.matchAll(/@container \(max-width: 1247px\)\s*\{([\s\S]*?)\n\}/g)].map(
+    (match) => match[1],
+  );
+
+  /** Every `@media (max-width: 900px)` block, in cascade order. */
+  const narrowBlocks = [...SOURCE.matchAll(/@media \(max-width: 900px\)\s*\{([\s\S]*?)\n\}/g)].map(
+    (match) => match[1],
+  );
+
+  test("it is three columns, and the assistant's strip is the same 48px", () => {
+    assert.match(
+      baseBody('.app[data-mode="docs"]'),
+      /grid-template-columns:\s*var\(--doclist-w\) minmax\(0, 1fr\) var\(--helper-w\)/,
+    );
+    assert.match(
+      body('.app[data-mode="docs"][data-helper="closed"]'),
+      /--helper-w:\s*var\(--context-w-collapsed\)/,
+    );
+    // The list is the nav's column, exactly as the explorer is in Code.
+    assert.match(baseBody(".doclist"), /grid-column:\s*1/);
+    assert.match(baseBody(".doclist"), /grid-row:\s*2/);
+  });
+
+  test("the page is a sheet on the field, at the window's reading measure", () => {
+    // One measure for the window: the transcript, the composer and the page are
+    // all read at `--measure`, so a sentence in a document and a sentence in the
+    // transcript are the same width.
+    const surface = body(".doc-surface");
+    assert.match(surface, /max-width:\s*var\(--measure\)/);
+    assert.match(surface, /background:\s*var\(--surface\)/);
+    assert.match(surface, /border-radius:\s*var\(--radius-lg\)/);
+    // The type inside it is the app's ladder, not a document's own scale.
+    assert.match(body(".doc-surface h1"), /font-size:\s*var\(--text-2xl\)/);
+    assert.match(body(".doc-surface pre"), /font-family:\s*var\(--mono\)/);
+  });
+
+  test("the floating assistant never covers the page it is about", () => {
+    // The difference from Code, stated as a rule: the document's column gives up
+    // the assistant's width instead of being covered by it, and the toolbar
+    // wraps rather than scrolling its last controls under the panel.
+    //
+    // Found by content rather than by position: the 1247 container query is
+    // declared twice -- Code's grid policy and this one -- and `.exec` would
+    // answer with whichever came first in the cascade, which is Code's.
+    const block = containers.find((body) => body.includes("doc-toolbar"));
+    assert.ok(block, "there is no container query for the Docs workspace");
+    assert.match(
+      block,
+      /\.app\[data-mode="docs"\] \.doc\s*\{[^}]*padding-right:\s*calc\(var\(--helper-w\) \+ var\(--pad-panel\)\)/,
+    );
+    assert.match(block, /\.app\[data-mode="docs"\] \.doc-toolbar\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(block, /\.app\[data-mode="docs"\] \.helper\s*\{[^}]*position:\s*absolute/);
+  });
+
+  test("at 900 the list floats, and the assistant narrows with the window", () => {
+    // The same pair Code's explorer uses: a 48px strip holding the toggle, the
+    // list as a 288 panel over the page, and a scrim to dismiss it.
+    const block = narrowBlocks.find((body) => body.includes("doclist"));
+    assert.ok(block, "there is no 900 block for the Docs workspace");
+    assert.match(
+      block,
+      /\.app\[data-mode="docs"\] \.doclist\s*\{[^}]*position:\s*absolute[^}]*width:\s*var\(--dock-w\)/,
+    );
+    assert.match(block, /\.app\[data-mode="docs"\] \.doc-strip\s*\{[^}]*display:\s*flex/);
+    // A 400px panel in a 900px window leaves 512 for the page; 320 leaves it a
+    // readable measure, and `40vw` shrinks both together below that.
+    assert.match(block, /--helper-w:\s*min\(320px, 40vw\)/);
+  });
+
+  test("the document list is a column of rows, not a column of stadiums", () => {
+    // The line the conversation list draws, for the same reason: a row that
+    // stacks with its neighbours is a row, and a stadium turns a list into a
+    // column of buttons. The selected row is a wash rather than a fill.
+    assert.match(baseBody(".docrow"), /border-radius:\s*var\(--radius-sm\)/);
+    assert.match(baseBody(".docrow.is-active"), /background:\s*var\(--wash\)/);
+    // The delete control is a pill, because it is one thing you press.
+    assert.match(baseBody(".docrow-delete"), /border-radius:\s*var\(--radius-pill\)/);
+  });
+});
+

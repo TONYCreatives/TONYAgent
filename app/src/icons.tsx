@@ -82,6 +82,7 @@ export type IconName =
   | "send"
   | "agent"
   | "code"
+  | "doc"
   | "trajectory"
   | "usage"
   | "pet"
@@ -150,6 +151,19 @@ const BODIES: Record<IconName, ReactNode> = {
     <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
   ),
   code: <path d="M9 8l-5 4 5 4M15 8l5 4-5 4" />,
+  /*
+   * A page being written, not a file being stored: a square sheet with three
+   * lines of text on it, and deliberately no folded corner -- `file` already
+   * owns that drawing, and the two appear one menu apart in the workspace
+   * switch. Lines rather than a blank page because a blank square at 20px reads
+   * as a checkbox.
+   */
+  doc: (
+    <>
+      <path d="M5 3h14v18H5z" />
+      <path d="M8.5 8h7M8.5 12h7M8.5 16h4.5" />
+    </>
+  ),
   trajectory: <path d="M3 12h3l2-6 3.5 12L15 10l2 2h4" />,
   usage: <path d="M4 20h16M8 20v-7M12 20v-12M16 20v-4" />,
   // The app's own T, with eyes: the two `h.01` ticks are dots -- the round

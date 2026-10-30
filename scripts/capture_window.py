@@ -230,7 +230,13 @@ def main() -> int:
         help="click a selector before capturing (repeatable); for the states a "
         "capture cannot otherwise reach, like an expanded tool row",
     )
-    parser.add_argument("-e", "--eval", default="", help="evaluate one expression and print it")
+    parser.add_argument(
+        "-e",
+        "--eval",
+        default="",
+        help="evaluate one expression and print it, after --send and --press, so "
+        "it can measure the state those produced",
+    )
     args = parser.parse_args()
 
     if not DIST.exists():
@@ -290,10 +296,6 @@ def main() -> int:
             )
             time.sleep(2.2)
 
-        if args.eval:
-            print(json.dumps(session.eval(args.eval), indent=2))
-            return 0
-
         for selector in args.press:
             pressed = session.eval(
                 f"""(() => {{
@@ -306,6 +308,13 @@ def main() -> int:
             if pressed != "pressed":
                 print(f"{selector}: {pressed}", file=sys.stderr)
             time.sleep(0.25)
+
+        # After the presses, so the expression can measure the state they
+        # produced (a mode's own layout, an expanded row). It used to run before
+        # them, which made every such measurement impossible from this flag.
+        if args.eval:
+            print(json.dumps(session.eval(args.eval), indent=2))
+            return 0
 
         shots = [(args.width, args.height, f"{args.width}x{args.height}")] if args.width else SHOTS
         rows = []

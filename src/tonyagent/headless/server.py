@@ -420,6 +420,15 @@ class StdioServer:
             "files.tree": self._h_files_tree,
             "files.read": self._h_files_read,
             "files.write": self._h_files_write,
+            # The Docs workspace. A document is a file under `docs/`, and these
+            # are the window's reads and writes of it -- the agent's own route to
+            # the same files is the `doc_*` tools.
+            "docs.list": self._h_docs_list,
+            "docs.read": self._h_docs_read,
+            "docs.create": self._h_docs_create,
+            "docs.save": self._h_docs_save,
+            "docs.delete": self._h_docs_delete,
+            "docs.undo": self._h_docs_undo,
         }
         # Tool confirmations must reach the frontend as events, not a
         # callback that only a queue processor would drain.
@@ -1647,6 +1656,105 @@ class StdioServer:
         try:
             return write_source(path, content).to_dict()
         except SourceError as exc:
+            raise RpcError(str(exc)) from None
+
+    # -- documents -----------------------------------------------------------
+    #
+    # The Docs workspace. A document is a file in the project's `docs/` folder
+    # (see `tonyagent.docs.store`), so these are the window's own reads and
+    # writes -- the same standing as `files.*` -- and the *agent* reaches the
+    # same files through the `doc_*` tools instead. `docs.save` is deliberately
+    # not confirmation-gated for the reason `files.write` is not: a person
+    # typing in the page in front of them is the act the gate protects.
+    def _h_docs_list(self, params: dict) -> Any:
+        """Every document in the project, for the Docs nav."""
+        from tonyagent.docs import store
+
+        try:
+            return {"docs": [row.to_dict() for row in store.list_docs()]}
+        except ValueError as exc:
+            # No project folder, or one that has gone: an empty list is the
+            # honest answer, and the window already knows how to say "choose a
+            # folder". A document list is not the place for an error banner.
+            logger.debug(f"docs.list with no usable project: {exc}")
+            return {"docs": []}
+
+    def _h_docs_read(self, params: dict) -> Any:
+        """One document, its blocks and its revisions."""
+        from tonyagent.docs import store
+
+        path = params.get("path", "")
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError("missing path")
+        try:
+            return store.read_doc(path).to_dict()
+        except (ValueError, store.DocError) as exc:
+            raise RpcError(str(exc)) from None
+
+    def _h_docs_create(self, params: dict) -> Any:
+        """A new document, named by its title.
+
+        The path is the store's to choose -- it comes from the title inside
+        `docs/` -- so the window cannot ask for a file name, and cannot ask for
+        one outside the folder.
+        """
+        from tonyagent.docs import store
+
+        title = params.get("title", "")
+        body = params.get("body", "")
+        if not isinstance(title, str) or not title.strip():
+            raise RpcError("a document needs a title")
+        if not isinstance(body, str):
+            raise RpcError("body must be a string")
+        try:
+            return store.create_doc(title, body).to_dict()
+        except (ValueError, store.DocError, OSError) as exc:
+            raise RpcError(str(exc)) from None
+
+    def _h_docs_save(self, params: dict) -> Any:
+        """The editor's save: the user's own write."""
+        from tonyagent.docs import store
+
+        path = params.get("path", "")
+        html = params.get("html")
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError("missing path")
+        if not isinstance(html, str):
+            raise RpcError("html must be a string")
+        try:
+            return store.save_doc(path, html, source="user").to_dict()
+        except (ValueError, store.DocError, OSError) as exc:
+            raise RpcError(str(exc)) from None
+
+    def _h_docs_delete(self, params: dict) -> Any:
+        """Delete a document, to the recycle bin."""
+        from tonyagent.docs import store
+
+        path = params.get("path", "")
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError("missing path")
+        try:
+            return {"deleted": store.delete_doc(path)}
+        except (ValueError, store.DocError) as exc:
+            raise RpcError(str(exc)) from None
+
+    def _h_docs_undo(self, params: dict) -> Any:
+        """Put back the version the last write replaced.
+
+        `revision` names one; absent means the most recent, which is what the
+        page's own Undo button sends.
+        """
+        from tonyagent.docs import store
+
+        path = params.get("path", "")
+        revision = params.get("revision")
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError("missing path")
+        if revision is not None and not isinstance(revision, str):
+            raise RpcError("revision must be a string")
+        try:
+            return store.restore_revision(path, revision).to_dict()
+        except (ValueError, store.DocError, OSError) as exc:
             raise RpcError(str(exc)) from None
 
     # -- models --------------------------------------------------------------

@@ -11,6 +11,12 @@ Where the window is looked at.
   replayed turn. Earlier in the pass this folder held the pre-Phase-4
   transcript as the "before"; that record served its purpose once Phase 4
   replaced the surface it photographed.
+- **`docs/`** — the Docs workspace at 1600, 1400, 1100 and 900, over the same
+  replayed turn: the page in the centre, its list in the nav's column, the
+  assistant beside it, and the notice that says the assistant edited it. Taken
+  with `--preview --send --press '.viewswitch-option[data-view="docs"]' --press
+  '.docrow-open'`, which is the only way to photograph a workspace that needs a
+  document open — and the reason `--press` exists.
 - **`icons-sheet.png`** — every registry glyph at every size on every surface
   (Phase 8's evidence; regenerable via `scripts/gen_icons_sheet.py`).
 - **`archive/`** — the 4 October captures of the retired blue-accent design. Kept
@@ -22,6 +28,10 @@ Where the window is looked at.
 cd app && npm run build
 python scripts/capture_window.py --preview --send --out design-preview/baseline
 python scripts/capture_window.py --preview --send --measure
+# The Docs workspace: switch into it, open a document, then shoot every width.
+python scripts/capture_window.py --preview --send \
+  --press '.viewswitch-option[data-view="docs"]' --press '.docrow-open' \
+  --out design-preview/docs
 ```
 
 `--preview` injects `scripts/preview_host.js`, a fake core that answers the boot

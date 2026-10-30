@@ -28,7 +28,10 @@ import {
 import { pickFolder } from "./dialog.js";
 import { host } from "./bridge.js";
 import { CodeViewer, type ViewerFile } from "./CodeViewer.js";
+import { DocEditor } from "./DocEditor.js";
+import { DocList } from "./DocList.js";
 import { diffLines, type LineRange } from "./diff.js";
+import type { DocReply, DocSummary } from "./docs.js";
 import { FilesPane } from "./FileSidebar.js";
 import { changesFrom, type CoreTreeEntry } from "./filetree.js";
 import { DEFAULT_PALETTE } from "./highlight.js";
@@ -113,7 +116,7 @@ const USAGE_TAB = "usage-tab";
  * window then shows a file while the strip highlights a chat. The strip
  * keeps one job (which conversation), the switch keeps the other.
  */
-type MainMode = "agent" | "code" | "trajectory" | "settings";
+type MainMode = "agent" | "code" | "docs" | "trajectory" | "settings";
 
 /**
  * A folder path split into where it lives and what it is called.
@@ -554,6 +557,42 @@ export function App({
   const viewerDirtyRef = useRef(false);
 
   /**
+   * The Docs workspace.
+   *
+   * A document is a file in the project (`docs/<slug>.html`), so this state is
+   * the same kind of state the file viewer's is: which one is open, what it says
+   * on disk, and whether what is on screen has been written yet.
+   *
+   * **`docPending` holds the markup that has not been saved, and the timer is
+   * what writes it.** Typing cannot wait for a round trip per keystroke, and a
+   * save per keystroke would put a request on the pipe for every letter; the
+   * debounce is the same 800ms the metadata files use. `docDirty` is the visible
+   * half of the same fact -- it is what the header's "Unsaved" says.
+   */
+  const [docs, setDocs] = useState<DocSummary[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [docsError, setDocsError] = useState("");
+  const [docPath, setDocPath] = useState("");
+  const [doc, setDoc] = useState<DocReply | null>(null);
+  const [docLoading, setDocLoading] = useState(false);
+  const [docSaving, setDocSaving] = useState(false);
+  const [docDirty, setDocDirty] = useState(false);
+  const [docError, setDocError] = useState("");
+  /** Narrow windows: whether the floating document list is up. See `docs.css`. */
+  const [docListOpen, setDocListOpen] = useState(true);
+  /**
+   * The open document's path, readable from callbacks with stable identity.
+   *
+   * The event subscription below is installed once and lives for the session, so
+   * it cannot close over `doc`: it would go on reloading the document that was
+   * open when the subscription was created.
+   */
+  const docPathRef = useRef("");
+  /** Markup typed but not yet written. Null when there is nothing pending. */
+  const docPending = useRef<string | null>(null);
+  const docTimer = useRef<number>(0);
+
+  /**
    * The syntax palette, which is a window preference and not project state.
    *
    * Persisted for the same reason the rail's state is: a colour scheme that
@@ -695,6 +734,35 @@ export function App({
       if (event.type === "sandbox.status") {
         const status = event.payload.status;
         if (typeof status === "string") setSandbox(status);
+      }
+      /*
+       * A document changed in the core.
+       *
+       * Mid-turn, because the agent's `doc_*` tools emit this while the turn is
+       * still running: the page on screen has to redraw when the assistant
+       * edits it, not when the turn ends. Two things happen -- the list is
+       * re-read (a new page may have been created or one removed), and the open
+       * document is reloaded if it is the one that changed.
+       *
+       * Never for the window's own save: `docs.save` is a request with a reply,
+       * and only the tools emit. So an event here is always somebody else's
+       * write, which is what makes it safe to replace what is on screen.
+       */
+      if (event.type === "doc.changed") {
+        const payload = event.payload as { path?: string; deleted?: boolean };
+        const changed = typeof payload.path === "string" ? payload.path : "";
+        void loadDocsRef.current();
+        if (changed && changed === docPathRef.current) {
+          if (payload.deleted) {
+            docPathRef.current = "";
+            setDocPath("");
+            setDoc(null);
+            docPending.current = null;
+            setDocDirty(false);
+          } else {
+            void reloadDocRef.current(changed);
+          }
+        }
       }
     });
 
@@ -1252,6 +1320,216 @@ export function App({
     setViewerError(null);
     viewerDirtyRef.current = false;
   }, []);
+
+  // --- the Docs workspace --------------------------------------------------
+  //
+  // Five functions and one timer, in the order they call each other: `loadDocs`
+  // reads the list, `openDoc` reads one, `editDoc` schedules a write, `flushDoc`
+  // performs it, and `undoDoc` is the one write the user asks for by name.
+
+  /** The document list, from the project's `docs/` folder. */
+  const loadDocs = useCallback(async () => {
+    const backend = backendRef.current;
+    if (!backend) return;
+    setDocsLoading(true);
+    try {
+      const listed = (await backend.call("docs.list")) as { docs?: DocSummary[] };
+      setDocs(listed.docs ?? []);
+      setDocsError("");
+    } catch (error) {
+      setDocsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDocsLoading(false);
+    }
+  }, []);
+
+  /**
+   * Write whatever was typed but not yet sent.
+   *
+   * **A failed save keeps the markup.** `docPending` is only cleared once the
+   * core has answered, so a request that failed (a deleted file, a full disk)
+   * leaves the header saying "Unsaved" over text that is still in memory -- it
+   * is not thrown away to make the failure tidier.
+   */
+  const flushDoc = useCallback(async (): Promise<void> => {
+    const path = docPathRef.current;
+    const html = docPending.current;
+    const backend = backendRef.current;
+    if (!backend || !path || html === null) return;
+    if (docTimer.current) {
+      window.clearTimeout(docTimer.current);
+      docTimer.current = 0;
+    }
+    docPending.current = null;
+    setDocSaving(true);
+    try {
+      const saved = (await backend.call("docs.save", { path, html })) as DocReply;
+      if (docPathRef.current === path) setDoc(saved);
+      setDocError("");
+    } catch (error) {
+      docPending.current = html;
+      setDocError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDocSaving(false);
+      setDocDirty(docPending.current !== null);
+    }
+  }, []);
+
+  /** Open one document, after writing whatever the previous one was holding. */
+  const openDoc = useCallback(
+    async (path: string) => {
+      const backend = backendRef.current;
+      if (!backend || !path) return;
+      await flushDoc();
+      docPathRef.current = path;
+      setDocPath(path);
+      setDocError("");
+      setDocLoading(true);
+      try {
+        const read = (await backend.call("docs.read", { path })) as DocReply;
+        // A slow read must not replace a document the user has moved on from.
+        if (docPathRef.current !== path) return;
+        setDoc(read);
+        docPending.current = null;
+        setDocDirty(false);
+        // The panel has done its job: at a narrow width it is covering the page.
+        setDocListOpen(false);
+      } catch (error) {
+        if (docPathRef.current === path) {
+          setDocError(error instanceof Error ? error.message : String(error));
+        }
+      } finally {
+        setDocLoading(false);
+      }
+    },
+    [flushDoc],
+  );
+
+  /** Reload the open document, when the core says the file changed under us. */
+  const reloadDoc = useCallback(async (path: string) => {
+    const backend = backendRef.current;
+    if (!backend || !path) return;
+    try {
+      const read = (await backend.call("docs.read", { path })) as DocReply;
+      if (docPathRef.current !== path) return;
+      setDoc(read);
+      // The file on disk is now the truth, so anything typed before the reload
+      // has been superseded by it -- which is what an agent edit *is*.
+      docPending.current = null;
+      setDocDirty(false);
+      setDocError("");
+    } catch (error) {
+      setDocError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  /** Typing: remember the markup and schedule the write. */
+  const editDoc = useCallback(
+    (html: string) => {
+      docPending.current = html;
+      setDocDirty(true);
+      if (docTimer.current) window.clearTimeout(docTimer.current);
+      docTimer.current = window.setTimeout(() => {
+        void flushDoc();
+      }, 800);
+    },
+    [flushDoc],
+  );
+
+  /** A new document, named "Untitled document" and renamed by its own heading. */
+  const createDoc = useCallback(async () => {
+    const backend = backendRef.current;
+    if (!backend) return;
+    await flushDoc();
+    try {
+      const created = (await backend.call("docs.create", {
+        title: "Untitled document",
+      })) as DocReply;
+      docPathRef.current = created.path;
+      setDocPath(created.path);
+      setDoc(created);
+      docPending.current = null;
+      setDocDirty(false);
+      setDocError("");
+      setDocListOpen(false);
+      await loadDocs();
+    } catch (error) {
+      setDocsError(error instanceof Error ? error.message : String(error));
+    }
+  }, [flushDoc, loadDocs]);
+
+  /** Put back the version the last write replaced. */
+  const undoDoc = useCallback(async () => {
+    const backend = backendRef.current;
+    const path = docPathRef.current;
+    if (!backend || !path) return;
+    await flushDoc();
+    try {
+      const restored = (await backend.call("docs.undo", { path })) as DocReply;
+      if (docPathRef.current !== path) return;
+      setDoc(restored);
+      docPending.current = null;
+      setDocDirty(false);
+      setDocError("");
+    } catch (error) {
+      setDocError(error instanceof Error ? error.message : String(error));
+    }
+  }, [flushDoc]);
+
+  /** Delete a document, to the recycle bin. */
+  const deleteDoc = useCallback(
+    async (path: string) => {
+      const backend = backendRef.current;
+      if (!backend) return;
+      try {
+        await backend.call("docs.delete", { path });
+        if (docPathRef.current === path) {
+          docPathRef.current = "";
+          setDocPath("");
+          setDoc(null);
+          docPending.current = null;
+          setDocDirty(false);
+        }
+        await loadDocs();
+      } catch (error) {
+        setDocsError(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [loadDocs],
+  );
+
+  /*
+   * The list and the reloader, reachable from the event subscription.
+   *
+   * The subscription is installed once for the life of the session (see the
+   * effect that creates it), so anything it calls has to be read through a ref
+   * rather than captured -- the same arrangement `refreshConversationsRef`
+   * above uses, and for the same reason.
+   */
+  const loadDocsRef = useRef(loadDocs);
+  useEffect(() => {
+    loadDocsRef.current = loadDocs;
+  }, [loadDocs]);
+  const reloadDocRef = useRef(reloadDoc);
+  useEffect(() => {
+    reloadDocRef.current = reloadDoc;
+  }, [reloadDoc]);
+
+  /**
+   * Read the list when the workspace is entered, and again when the folder
+   * changes -- the documents belong to the project, so a new project is a
+   * different set of them.
+   */
+  useEffect(() => {
+    if (mainMode !== "docs") return;
+    void loadDocsRef.current();
+  }, [mainMode, project]);
+
+  /** Write what is pending when the workspace is left. */
+  useEffect(() => {
+    if (mainMode === "docs") return;
+    void flushDoc();
+  }, [mainMode, flushDoc]);
 
   /**
    * Read the tree once per folder, and again whenever a turn ends.
@@ -2779,9 +3057,19 @@ export function App({
    * second one.
    */
   const codeMode = mainMode === "code";
+  /**
+   * Docs is the other editor-shaped workspace: a list of the project's
+   * documents, the page, and the assistant beside it.
+   *
+   * It is a peer of Code rather than a pane inside Agent, for the reason Code
+   * is: the left column is not a list of conversations, so the rail and the
+   * chat panel have nothing to say there, and a mode that kept them would be a
+   * page with two sidebars.
+   */
+  const docsMode = mainMode === "docs";
   const trajectoryMode = mainMode === "trajectory";
   const settingsMode = mainMode === "settings";
-  const agentMode = !codeMode && !trajectoryMode && !settingsMode;
+  const agentMode = !codeMode && !docsMode && !trajectoryMode && !settingsMode;
   /**
    * The two modes that own a nav.
    *
@@ -3032,6 +3320,8 @@ export function App({
       */
       data-helper={helperOpen ? "open" : "closed"}
       data-explorer={explorerOpen ? "open" : "closed"}
+      /* The Docs nav's floating form, at the same width the explorer floats. */
+      data-doclist={docListOpen ? "open" : "closed"}
       /*
         The turn's state, as an attribute for the same reason: the lit pane
         edge while working is a property of the shell, not of any one card, so
@@ -3054,17 +3344,18 @@ export function App({
       */}
       <TopBar
         busy={state.busy}
-        // The strip is the conversation's, and Code, Trajectory and Settings
-        // have no conversation in front. The bar keeps the mark, the drag
-        // region, the switch and the caption -- which is what "the whole screen
-        // changes" means at the top edge of the window as well as the middle.
-        tabs={codeMode || trajectoryMode || settingsMode ? [] : tabStrip}
+        // The strip is the conversation's, and Code, Docs, Trajectory and
+        // Settings have no conversation in front. The bar keeps the mark, the
+        // drag region, the switch and the caption -- which is what "the whole
+        // screen changes" means at the top edge of the window as well as the
+        // middle.
+        tabs={agentMode ? tabStrip : []}
         active={
-          codeMode || trajectoryMode || settingsMode
-            ? ""
-            : usageTab === "active"
+          agentMode
+            ? usageTab === "active"
               ? USAGE_TAB
               : conversation
+            : ""
         }
         track={track}
         onTrackChange={trackChange}
@@ -3111,12 +3402,14 @@ export function App({
         // nothing to be a "+" *of* -- a button that starts a chat in a window
         // whose whole point is that it is not showing chats. Starting one is a
         // click on Agent away, which is the same door the tabs use.
-        onNewTab={codeMode || trajectoryMode ? undefined : () => void startNewChat()}
+        onNewTab={agentMode ? () => void startNewChat() : undefined}
         onRename={(id, title) => void renameConversation(id, title)}
         controls={windowControls}
         // Built here and placed by the bar, so `TopBar` stays presentational
         // and knows nothing about models -- see its `modelSelector` prop. The
-        // picker is the *conversation's* setting, so it goes with the tab strip.
+        // picker is the *conversation's* setting, so it goes with the tab strip
+        // -- and stays in Docs, where the assistant is a conversation even
+        // though the tab strip is not there.
         modelSelector={
           codeMode ? undefined : (
             <ModelPicker
@@ -3164,6 +3457,7 @@ export function App({
           // this width -- and in Trajectory that is the only way back out.
           view={mainMode}
           canCode={project !== ""}
+          canDocs={project !== ""}
           onViewChange={(next) => setMainMode(next)}
         />
       )}
@@ -3191,6 +3485,7 @@ export function App({
             <ViewSwitch
               mode={mainMode}
               canCode={project !== ""}
+              canDocs={project !== ""}
               onChange={(next) => setMainMode(next)}
             />
           }
@@ -3311,6 +3606,7 @@ export function App({
             <ViewSwitch
               mode={mainMode}
               canCode={project !== ""}
+              canDocs={project !== ""}
               onChange={(next) => setMainMode(next)}
             />
             <span className="code-explorer-title">Explorer</span>
@@ -3359,6 +3655,50 @@ export function App({
             className="code-scrim"
             data-state={explorerOpen ? "open" : "closed"}
             onClick={() => setExplorerOpen(false)}
+            aria-hidden="true"
+          />
+        </>
+      )}
+
+      {/*
+        Docs mode's left edge: the strip that holds the list's toggle, the list
+        itself, and the scrim its floating form is dismissed by.
+
+        The same three parts as Code's explorer beside it, rendered at every
+        width with the stylesheet deciding which form is live -- the list's
+        contents are App state (the rows, which one is open), so putting the
+        panel away cannot lose any of it.
+      */}
+      {docsMode && (
+        <>
+          <button
+            type="button"
+            className="doc-strip"
+            onClick={() => setDocListOpen((open) => !open)}
+            aria-expanded={docListOpen}
+            title={docListOpen ? "Hide the documents" : "Show the documents"}
+          >
+            <Icon name="doc" size={14} />
+            <span className="doc-strip-label">Docs</span>
+          </button>
+
+          <DocList
+            docs={docs}
+            active={docPath}
+            loading={docsLoading}
+            error={docsError}
+            hasProject={project !== ""}
+            open={docListOpen}
+            onOpen={(path) => void openDoc(path)}
+            onCreate={() => void createDoc()}
+            onDelete={(path) => void deleteDoc(path)}
+            onChooseFolder={() => void chooseFolder()}
+          />
+
+          <div
+            className="doc-scrim"
+            data-state={docListOpen ? "open" : "closed"}
+            onClick={() => setDocListOpen(false)}
             aria-hidden="true"
           />
         </>
@@ -3508,6 +3848,29 @@ export function App({
               onOpenExternal={(path) => void openExternal(path)}
             />
           )
+        ) : docsMode ? (
+          /*
+            The Docs half: the page, with the assistant in the column beside it.
+
+            The same arrangement Code uses, one surface over: a document rather
+            than a file. The editor owns the page's DOM (see `DocEditor`) and
+            reports markup upward on every change; the App debounces the write,
+            because a save per keystroke is a request per letter and the core
+            already tells the window when somebody *else* has written -- see the
+            `doc.changed` branch of the event subscription.
+          */
+          <DocEditor
+            doc={doc}
+            loading={docLoading}
+            error={docError}
+            saving={docSaving}
+            dirty={docDirty}
+            hasProject={project !== ""}
+            onEdit={editDoc}
+            onSave={() => void flushDoc()}
+            onUndo={() => void undoDoc()}
+            onChooseFolder={() => void chooseFolder()}
+          />
         ) : usageTab === "active" ? (
           <Dashboard
             connected={connected}
@@ -3552,13 +3915,11 @@ export function App({
       </div>
 
       {/*
-        Code mode's assistant, in the context column.
-
-        After `.main` in the DOM, which is also where it is on screen -- the tab
-        order is nav -> centre -> assistant -> strip, the same order the Agent
-        window keeps for its run panel. The panel is the conversation, so it is
-        rendered here rather than passed into `.main`: column 3 is the window's
-        "beside the work" column, whichever mode is in front.
+        The assistant, in the context column, for the two workspaces that are
+        about a thing in the project rather than about the conversation.
+        Docs is the second: the page is in the middle and the conversation that
+        is editing it belongs beside it, so this panel is the same panel, not a
+        second one -- `conversationView` is one element, rendered once.
 
         The header stays when the panel is away, which is the whole reason the
         toggle lives in it rather than in the file header: the control that put
@@ -3568,7 +3929,7 @@ export function App({
         `MessageList` pins to the bottom when it mounts, and a scroller left in a
         hidden subtree would have come back where it was, or at the top.
       */}
-      {codeMode && (
+      {(codeMode || docsMode) && (
         <aside className="helper" data-state={helperOpen ? "open" : "closed"} aria-label="Assistant">
           <div className="helper-head">
             <span className="helper-title">Assistant</span>

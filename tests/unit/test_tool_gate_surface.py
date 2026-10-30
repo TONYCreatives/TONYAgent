@@ -52,7 +52,7 @@ from tonyagent.tools.orchestrator import CONFIRMATION_TIMEOUT_S, ToolCall, ToolO
 from tonyagent.tools.shell_tools import NO_RUNTIME
 
 #: What each mode must refuse, written out. Same spirit as the tool-count
-#: tripwire in ``test_user_questions.py``: 41 tools, and the day one of them
+#: tripwire in ``test_user_questions.py``: 51 tools, and the day one of them
 #: stops being refused by Plan -- or a new write-shaped tool joins without
 #: being added here -- this list is what makes that a decision rather than a
 #: discovery.
@@ -69,6 +69,11 @@ REFUSED_BY_MODE: dict[str, set[str]] = {
         "read_image", "sandbox_list_files", "sandbox_read_file", "send_message",
         "set_viewport_size", "subagent", "subagent_fork", "take_screenshot",
         "web_fetch", "write",
+        # The whole document surface: the readers look at the project and the
+        # writers change it, and Chat does neither.
+        "doc_list", "doc_read", "doc_create", "doc_append", "doc_insert",
+        "doc_replace_block", "doc_remove_block", "doc_replace_text",
+        "doc_set_title", "doc_delete",
     },
     "build": set(),
     "mission": {"take_screenshot"},
@@ -76,11 +81,18 @@ REFUSED_BY_MODE: dict[str, set[str]] = {
         "delete_file", "edit", "execute_command", "http_request", "job_kill",
         "send_message", "subagent", "subagent_fork", "take_screenshot",
         "web_fetch", "write",
+        # Plan may read a document and may not write one: a planning turn that
+        # rewrote the page it is planning about would have made the change it was
+        # supposed to be proposing.
+        "doc_create", "doc_append", "doc_insert", "doc_replace_block",
+        "doc_remove_block", "doc_replace_text", "doc_set_title", "doc_delete",
     },
     "skills": {
         "delete_file", "edit", "execute_command", "http_request", "job_kill",
         "send_message", "subagent", "subagent_fork", "take_screenshot",
         "web_fetch", "write",
+        "doc_create", "doc_append", "doc_insert", "doc_replace_block",
+        "doc_remove_block", "doc_replace_text", "doc_set_title", "doc_delete",
     },
 }
 
@@ -92,6 +104,9 @@ REFUSED_BY_PERMISSION: dict[str, set[str]] = {
         "delete_file", "edit", "execute_command", "http_request", "job_kill",
         "send_message", "subagent", "subagent_fork", "take_screenshot",
         "web_fetch", "write",
+        # Low is "look, do not touch", and a document is something to touch.
+        "doc_create", "doc_append", "doc_insert", "doc_replace_block",
+        "doc_remove_block", "doc_replace_text", "doc_set_title", "doc_delete",
     },
     "medium": {"execute_command", "take_screenshot"},
     "high": {"take_screenshot"},
@@ -102,7 +117,15 @@ REFUSED_BY_PERMISSION: dict[str, set[str]] = {
 #: a tool that *becomes* destructive is a diff somebody reads -- the failure this
 #: guards is the opposite direction: a destructive tool that stops being in this
 #: set, because the set is what the confirmation sweep iterates.
-DESTRUCTIVE_TOOLS = {"delete_file", "edit", "execute_command", "write"}
+DESTRUCTIVE_TOOLS = {
+    "delete_file", "edit", "execute_command", "write",
+    # The document writers that replace content someone else may have written.
+    # `doc_create` is deliberately absent: it makes a new page and overwrites
+    # nothing, which is the same line `write` crosses only because it may land on
+    # an existing file.
+    "doc_append", "doc_insert", "doc_replace_block", "doc_remove_block",
+    "doc_replace_text", "doc_set_title", "doc_delete",
+}
 
 #: Parameters whose value is a filesystem path. ``pattern`` is deliberately not
 #: here: it is a path to ``glob`` and a regular expression to ``grep``, so the
@@ -115,6 +138,13 @@ PATH_TOOLS = {
     "browser_screenshot", "delete_file", "edit", "execute_command", "glob",
     "grep", "list_dir", "read", "read_image", "sandbox_list_files",
     "sandbox_read_file", "write",
+    # Every document tool but `doc_list` and `doc_create` takes a path, and a
+    # document path is a project path: the boundary has to hold for the Docs
+    # workspace exactly as it does for the file tools. `doc_create` has no path
+    # to take -- its file is named by the store, inside `docs/` -- so it is not
+    # part of a sweep about escaping.
+    "doc_read", "doc_append", "doc_insert", "doc_replace_block",
+    "doc_remove_block", "doc_replace_text", "doc_set_title", "doc_delete",
 }
 
 
@@ -587,8 +617,8 @@ async def test_every_path_taking_tool_refuses_an_escape(project):
         "the sweep no longer reaches these tools; a parameter was renamed out "
         f"of PATH_KEYS: {sorted(PATH_TOOLS - {n for n, _ in pairs})}"
     )
-    assert len(pairs) == 12, (
-        f"the sweep reaches {len(pairs)} path parameters; it was 12. A change "
+    assert len(pairs) == 20, (
+        f"the sweep reaches {len(pairs)} path parameters; it was 20. A change "
         "here means a tool's path parameter moved -- update this count and "
         "`PATH_TOOLS` in the same diff, because silence is what a sweep failing "
         "to cover a tool looks like."

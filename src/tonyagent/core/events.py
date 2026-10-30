@@ -55,6 +55,16 @@ class EventType(str, Enum):
     TOOL_STARTED = "tool.started"
     TOOL_COMPLETED = "tool.completed"
     TOOL_FAILED = "tool.failed"
+    #: A document in the Docs workspace changed, and which one.
+    #:
+    #: Emitted by the `doc_*` tools rather than returned to the window as a
+    #: reply, because the window is not the caller: a turn writes a document
+    #: while the user is looking at the page, and the page has to redraw when it
+    #: happens rather than when the turn ends. `source` says who wrote -- "agent"
+    #: for these tools, "user" for the editor's own save, "restore" for an undo
+    #: -- so the page can tell an incoming edit from the echo of the one it just
+    #: made, which is the difference between refreshing and fighting the cursor.
+    DOC_CHANGED = "doc.changed"
     #: The core is blocked waiting for the user to approve a tool call.
     CONFIRMATION_REQUESTED = "confirmation.requested"
     CONFIRMATION_RESOLVED = "confirmation.resolved"

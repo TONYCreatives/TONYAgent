@@ -21,6 +21,12 @@ from tonyagent.tools.base import (
 # package, so importing them from here is safe.
 from tonyagent.tools import (
     file_tools,
+    # The `doc_*` tools write the Docs workspace's pages. Imported here with the
+    # rest so they register before `schemas` reads the registry; their own
+    # imports reach `tonyagent.docs`, which resolves the project folder through
+    # `tools.workspace` at call time rather than at import time -- the cycle that
+    # would otherwise exist between this package and the docs module.
+    doc_tools,
     search_tools,
     shell_tools,
     network_tools,

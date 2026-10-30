@@ -1,0 +1,553 @@
+"""The Docs workspace: documents, the agent's tools on them, and the window's RPC.
+
+A document is a file, so most of what is asserted here is about the two things a
+file with a grammar needs: what may be written into it (the sanitizer, which is
+the boundary between a model's string and a page) and what a write is called
+afterwards (blocks, titles, revisions). The rest is the seam: the tools are the
+*agent's* route to the same files, the RPC is the *window's*, and the two must
+agree -- a page the editor saved has to be the page `doc_read` sees.
+
+The environment is the project folder, forced for the same reason every other
+workspace test forces it: these calls take paths, and a path is only meaningful
+against a folder.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+
+import pytest
+
+import tonyagent.tools  # noqa: F401  -- importing registers every tool
+from tonyagent.core.events import EventBus, EventType
+from tonyagent.core.session import AgentSession
+from tonyagent.docs import store
+from tonyagent.folder import folder_manager
+from tonyagent.headless.server import StdioServer
+from tonyagent.tools import tool_registry
+from tonyagent.tools.base import ToolResultStatus
+from tonyagent.tools.context import use_context
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A project folder for the duration of one test, and a clean history."""
+    previous = folder_manager.current_folder
+    folder_manager.set_folder(tmp_path)
+    store.reset_history()
+    try:
+        yield tmp_path
+    finally:
+        if previous is not None:
+            folder_manager.set_folder(previous)
+        store.reset_history()
+
+
+def drive(requests, session=None):
+    """Push requests through the stdio server and return parsed frames."""
+    session = session or AgentSession(bus=EventBus())
+    stdin = io.StringIO("\n".join(json.dumps(r) for r in requests) + "\n")
+    stdout = io.StringIO()
+    asyncio.run(StdioServer(session, stdin, stdout).serve())
+    return [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+
+
+def replies_of(frames):
+    return {frame["id"]: frame["result"] for frame in frames if "id" in frame}
+
+
+def errors_of(frames):
+    return {frame["id"]: frame["error"]["message"] for frame in frames if "error" in frame}
+
+
+async def call_tool(name: str, **arguments):
+    """Run one registered tool with no session context, as a script would."""
+    found = tool_registry.get(name)
+    assert found is not None, f"{name} is not registered"
+    return await found.execute(**arguments)
+
+
+# --- the sanitizer ---------------------------------------------------------------
+
+
+def test_markup_that_can_execute_does_not_survive_a_save(project):
+    """The one property the sanitizer exists for: nothing active gets through.
+
+    Every case here is a real shape: a script tag, an event handler, a
+    `javascript:` target in three spellings, and a `<style>` element. What is
+    asserted is not only that the dangerous part is gone but that the *prose*
+    survived -- a sanitizer that emptied the document would pass the first half
+    of this and be useless.
+    """
+    fragment = (
+        "<p>Keep this"
+        '<script>alert("x")</script>'
+        '<span onmouseover="alert(1)">and this</span>'
+        '<a href="javascript:alert(1)">one</a>'
+        '<a href="jav&#x09;ascript:alert(1)">two</a>'
+        '<a href="data:text/html,<script>alert(1)</script>">three</a>'
+        "</p>"
+        "<style>p{color:red}</style>"
+    )
+    cleaned = store.sanitize(fragment)
+    assert "script" not in cleaned.lower()
+    assert "onmouseover" not in cleaned
+    assert "javascript" not in cleaned.lower()
+    assert "data:" not in cleaned
+    assert "Keep this" in cleaned
+    assert "and this" in cleaned
+    assert "one" in cleaned and "three" in cleaned
+
+
+def test_a_document_that_is_saved_twice_does_not_grow_markup(project):
+    """Sanitizing what sanitizing produced is a no-op, so autosave converges.
+
+    The editor saves on a timer, and it saves what the browser's editable surface
+    produced -- which is not identical to what the sanitizer writes. If those two
+    disagreed, every autosave would rewrite the document and the revision ring
+    would fill with copies of the same page.
+    """
+    once = store.sanitize("<h1>Title</h1><p>Body <strong>bold</strong></p>")
+    twice = store.sanitize(once)
+    assert once == twice
+
+
+def test_text_survives_the_round_trip_rather_than_the_entities(project):
+    """`&amp;` in, `&amp;` out, one `&` in the reader."""
+    cleaned = store.sanitize("<p>a &amp; b &lt;tag&gt;</p>")
+    assert cleaned == "<p>a &amp; b &lt;tag&gt;</p>"
+    assert store.text_of(cleaned) == "a & b <tag>"
+
+
+def test_block_level_unknowns_keep_their_break(project):
+    """A pasted `<div>` is unwrapped, not glued to the words beside it."""
+    cleaned = store.sanitize("<p>Hi<div>there</div></p>")
+    assert "Hithere" not in cleaned
+    assert "Hi there" in store.text_of(cleaned)
+
+
+def test_an_unclosed_list_item_is_closed_where_a_browser_would_close_it(project):
+    """`<li>a<li>b` is two items, not one item inside another."""
+    cleaned = store.sanitize("<ul><li>a<li>b</ul>")
+    assert cleaned == "<ul><li>a</li><li>b</li></ul>"
+
+
+# --- blocks ----------------------------------------------------------------------
+
+
+def test_a_document_is_its_top_level_blocks(project):
+    """The numbering a model edits by, measured on a document with all of them."""
+    doc = store.create_doc(
+        "Plan",
+        "<h2>Now</h2><p>One</p><ul><li>a</li><li>b</li></ul><blockquote>q</blockquote>",
+    )
+    blocks = store.split_blocks(store.read_doc(doc.path).html)
+    assert [(block.index, block.tag) for block in blocks] == [
+        (0, "h1"),
+        (1, "h2"),
+        (2, "p"),
+        (3, "ul"),
+        (4, "blockquote"),
+    ]
+    assert blocks[0].text == "Plan"
+    assert blocks[3].text == "a\nb"
+
+
+async def test_replacing_a_block_leaves_every_other_block_alone(project):
+    """The surgical edit: what the model did not name cannot change."""
+    doc = store.create_doc("Notes", "<p>one</p><p>two</p><p>three</p>")
+    result = await call_tool(
+        "doc_replace_block", path=doc.path, index=1, html="<p>second</p>"
+    )
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    texts = [block.text for block in store.split_blocks(store.read_doc(doc.path).html)]
+    assert texts == ["Notes", "second", "two", "three"]
+
+
+async def test_inserting_before_the_end_puts_the_blocks_there(project):
+    doc = store.create_doc("Notes", "<p>last</p>")
+    result = await call_tool(
+        "doc_insert", path=doc.path, index=1, html="<h2>Middle</h2><p>body</p>"
+    )
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    tags = [block.tag for block in store.split_blocks(store.read_doc(doc.path).html)]
+    assert tags == ["h1", "h2", "p", "p"]
+
+
+async def test_appending_keeps_the_title_and_adds_to_the_end(project):
+    doc = store.create_doc("Report")
+    await call_tool("doc_append", path=doc.path, html="<h2>Summary</h2><p>It grew.</p>")
+    read = store.read_doc(doc.path)
+    assert read.title == "Report"
+    assert store.split_blocks(read.html)[-1].text == "It grew."
+
+
+async def test_an_out_of_range_block_is_refused_with_its_own_sentence(project):
+    """A wrong index is the model's mistake, and it has to be told which one.
+
+    The refusal names how many blocks there are, because "no block 9" without
+    that number is a message the model can only answer by guessing.
+    """
+    doc = store.create_doc("Notes", "<p>one</p>")
+    result = await call_tool("doc_replace_block", path=doc.path, index=9, html="<p>x</p>")
+    assert result.status is ToolResultStatus.ERROR
+    assert "2 blocks" in (result.error or "")
+    assert "9" in (result.error or "")
+
+
+async def test_removing_a_block_removes_exactly_one(project):
+    doc = store.create_doc("Notes", "<p>one</p><p>two</p>")
+    await call_tool("doc_remove_block", path=doc.path, index=1)
+    assert [block.text for block in store.split_blocks(store.read_doc(doc.path).html)] == [
+        "Notes",
+        "two",
+    ]
+
+
+# --- text and titles -------------------------------------------------------------
+
+
+async def test_a_rename_reaches_the_words_and_not_the_markup(project):
+    """`doc_replace_text` on a document whose match is inside formatting."""
+    doc = store.create_doc("Notes", "<p>The <strong>acorn</strong> project ships.</p>")
+    result = await call_tool(
+        "doc_replace_text", path=doc.path, find="acorn", replace="oak"
+    )
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    html = store.read_doc(doc.path).html
+    assert "<strong>oak</strong>" in html
+    assert "acorn" not in html
+
+
+async def test_a_rename_that_matches_nothing_says_so(project):
+    """A no-op is a failure the model can correct, not a success it will believe."""
+    doc = store.create_doc("Notes", "<p>body</p>")
+    result = await call_tool("doc_replace_text", path=doc.path, find="absent", replace="x")
+    assert result.status is ToolResultStatus.ERROR
+    assert "absent" in (result.error or "")
+
+
+async def test_the_title_is_the_first_heading(project):
+    """One place the name lives, so the two cannot disagree."""
+    doc = store.create_doc("First name")
+    assert store.read_doc(doc.path).title == "First name"
+    await call_tool("doc_set_title", path=doc.path, title="Second name")
+    read = store.read_doc(doc.path)
+    assert read.title == "Second name"
+    assert store.split_blocks(read.html)[0].html == "<h1>Second name</h1>"
+
+
+async def test_a_title_is_added_to_a_document_that_has_none(project):
+    """A pasted page can have no heading, and retitling must not delete prose."""
+    doc = store.create_doc("Temporary", "<p>prose only</p>")
+    store.save_doc(doc.path, "<p>prose only</p>")
+    await call_tool("doc_set_title", path=doc.path, title="Named")
+    blocks = store.split_blocks(store.read_doc(doc.path).html)
+    assert blocks[0].tag == "h1"
+    assert blocks[0].text == "Named"
+    assert blocks[-1].text == "prose only"
+
+
+# --- revisions -------------------------------------------------------------------
+
+
+def test_a_save_records_what_it_replaced(project):
+    doc = store.create_doc("Notes", "<p>one</p>")
+    store.save_doc(doc.path, "<p>two</p>")
+    versions = store.revisions_for(doc.path)
+    assert len(versions) == 1
+    assert "one" in versions[0].html
+    assert versions[0].source == "user"
+
+
+def test_a_save_that_changes_nothing_is_not_a_revision(project):
+    """Autosave must not fill the ring with copies of the same text."""
+    doc = store.create_doc("Notes", "<p>one</p>")
+    store.save_doc(doc.path, "<p>two</p>")
+    store.save_doc(doc.path, "<p>two</p>")
+    assert len(store.revisions_for(doc.path)) == 1
+
+
+def test_undo_puts_the_previous_text_back_and_can_itself_be_undone(project):
+    """The page's Undo button, twice: a restore is a write like any other."""
+    doc = store.create_doc("Notes", "<p>original</p>")
+    store.save_doc(doc.path, "<p>agent wrote this</p>", source="agent")
+    restored = store.restore_revision(doc.path)
+    assert "original" in restored.html
+    assert restored.revisions[0].source == "restore"
+    back = store.restore_revision(doc.path)
+    assert "agent wrote this" in back.html
+
+
+def test_the_ring_is_bounded(project):
+    """A long session cannot grow the history without limit."""
+    doc = store.create_doc("Notes", "<p>0</p>")
+    for index in range(store.HISTORY_DEPTH + 5):
+        store.save_doc(doc.path, f"<p>{index}</p>")
+    assert len(store.revisions_for(doc.path)) == store.HISTORY_DEPTH
+
+
+def test_undoing_nothing_is_refused(project):
+    doc = store.create_doc("Notes")
+    with pytest.raises(store.DocError) as failure:
+        store.restore_revision(doc.path)
+    assert "Nothing to undo" in str(failure.value)
+
+
+# --- the boundary ----------------------------------------------------------------
+
+
+async def test_a_document_cannot_be_read_outside_the_project(project):
+    """A document path is a project path, and `confine` is the same rule."""
+    (project.parent / "secret.html").write_text("<p>OUTSIDE</p>", encoding="utf-8")
+    result = await call_tool("doc_read", path="../secret.html")
+    assert result.status is ToolResultStatus.ERROR
+    assert "escape" in (result.error or "").lower()
+
+
+async def test_a_document_cannot_be_written_outside_the_project(project):
+    doc = store.create_doc("Notes")
+    result = await call_tool("doc_append", path="../planted.html", html="<p>x</p>")
+    assert result.status is ToolResultStatus.ERROR
+    assert not (project.parent / "planted.html").exists()
+    assert doc.path.startswith("docs/")
+
+
+def test_saving_a_non_document_is_refused(project):
+    """The suffix is part of what a document is: a source file is not one."""
+    (project / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    with pytest.raises(store.DocError) as failure:
+        store.save_doc("app.py", "<p>not a document</p>")
+    assert "Not a document" in str(failure.value)
+
+
+def test_documents_live_in_the_docs_folder_and_are_named_after_their_title(project):
+    doc = store.create_doc("Q3 Report: Revenue & Costs")
+    assert doc.path == "docs/q3-report-revenue-costs.html"
+    assert (project / "docs" / "q3-report-revenue-costs.html").is_file()
+
+
+def test_two_documents_with_one_title_get_two_files(project):
+    first = store.create_doc("Plan")
+    second = store.create_doc("Plan")
+    assert first.path != second.path
+    assert second.path.startswith("docs/plan-")
+
+
+# --- the agent's tools -----------------------------------------------------------
+
+
+def test_the_tools_and_the_window_see_the_same_documents(project):
+    """One store, two callers: what the editor saved is what `doc_read` returns."""
+    created = replies_of(
+        drive(
+            [
+                {"id": 1, "method": "docs.create", "params": {"title": "Shared"}},
+            ]
+        )
+    )[1]
+    drive(
+        [
+            {
+                "id": 2,
+                "method": "docs.save",
+                "params": {"path": created["path"], "html": "<h1>Shared</h1><p>from the editor</p>"},
+            }
+        ]
+    )
+    result = asyncio.run(call_tool("doc_read", path=created["path"]))
+    assert result.status is ToolResultStatus.SUCCESS
+    assert "from the editor" in str(result.output)
+    listed = store.list_docs()
+    assert [row.path for row in listed] == [created["path"]]
+
+
+async def test_a_document_edit_announces_itself_on_the_session_bus(project):
+    """`doc.changed` is what redraws the page mid-turn, so it is asserted here.
+
+    Emitted on the *session's* bus rather than the process-wide one: a window
+    subscribes to the session it is showing, and an event on the default bus
+    would be a change nothing hears.
+    """
+    session = AgentSession(bus=EventBus())
+    seen: list = []
+    session.bus.subscribe(seen.append)
+    doc = store.create_doc("Notes")
+
+    with use_context(session=session):
+        result = await call_tool("doc_append", path=doc.path, html="<p>added</p>")
+
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    changed = [event for event in seen if event.type is EventType.DOC_CHANGED]
+    assert changed, "no doc.changed event reached the session bus"
+    assert changed[0].payload["path"] == doc.path
+    assert changed[0].payload["source"] == "agent"
+
+
+async def test_reading_a_document_needs_no_confirmation_and_writing_one_does():
+    """The gate, stated where the flags are: the same line `read` and `write` hold."""
+    for name in ("doc_list", "doc_read"):
+        tool = tool_registry.get(name)
+        assert tool is not None, name
+        assert tool.destructive is False, name
+        assert tool.requires_confirmation is False, name
+    for name in (
+        "doc_append",
+        "doc_insert",
+        "doc_replace_block",
+        "doc_remove_block",
+        "doc_replace_text",
+        "doc_set_title",
+        "doc_delete",
+    ):
+        tool = tool_registry.get(name)
+        assert tool is not None, name
+        assert tool.destructive is True, name
+        assert tool.requires_confirmation is True, name
+    assert tool_registry.get("doc_create").destructive is False
+
+
+async def test_every_document_tool_reports_an_error_rather_than_raising(project):
+    """A tool that raises is a turn that dies; these answer in the model's language."""
+    for name in (
+        "doc_read",
+        "doc_append",
+        "doc_insert",
+        "doc_replace_block",
+        "doc_remove_block",
+        "doc_replace_text",
+        "doc_set_title",
+        "doc_delete",
+    ):
+        arguments: dict = {"path": "docs/missing.html"}
+        properties = (tool_registry.get(name).parameters or {}).get("properties", {})
+        if "html" in properties:
+            arguments["html"] = "<p>x</p>"
+        if "index" in properties:
+            arguments["index"] = 0
+        if "find" in properties:
+            arguments.update(find="a", replace="b")
+        if "title" in properties:
+            arguments["title"] = "x"
+        result = await call_tool(name, **arguments)
+        assert result.status is ToolResultStatus.ERROR, name
+        assert result.error, name
+
+
+async def test_deleting_a_document_leaves_the_rest_listed(project):
+    keep = store.create_doc("Keep")
+    gone = store.create_doc("Gone")
+    result = await call_tool("doc_delete", path=gone.path)
+    # `send2trash` is not installed on every machine; a machine without it must
+    # fail honestly rather than unlink the file.
+    if result.status is ToolResultStatus.SUCCESS:
+        assert [row.path for row in store.list_docs()] == [keep.path]
+        assert not (project / gone.path).exists()
+    else:
+        assert "send2trash" in (result.error or "")
+        assert (project / gone.path).exists()
+
+
+# --- the window's RPC ------------------------------------------------------------
+
+
+def test_the_document_methods_answer_through_the_stdio_server(project):
+    """The seam the window actually uses, end to end.
+
+    Create, list, read, save, undo and delete in one session, so the reply shapes
+    are the ones `docs.ts` parses rather than the ones this test hoped for.
+    """
+    frames = drive(
+        [
+            {"id": 1, "method": "docs.create", "params": {"title": "RPC"}},
+        ]
+    )
+    created = replies_of(frames)[1]
+    path = created["path"]
+    assert path == "docs/rpc.html"
+    assert created["title"] == "RPC"
+
+    replies = replies_of(
+        drive(
+            [
+                {"id": 2, "method": "docs.list", "params": {}},
+                {"id": 3, "method": "docs.read", "params": {"path": path}},
+                {
+                    "id": 4,
+                    "method": "docs.save",
+                    "params": {"path": path, "html": "<h1>RPC</h1><p>written by hand</p>"},
+                },
+                {"id": 5, "method": "docs.undo", "params": {"path": path}},
+                {"id": 6, "method": "docs.delete", "params": {"path": path}},
+                {"id": 7, "method": "docs.list", "params": {}},
+            ]
+        )
+    )
+    assert [row["path"] for row in replies[2]["docs"]] == [path]
+    assert replies[3]["title"] == "RPC"
+    assert "written by hand" in replies[4]["html"]
+    assert replies[4]["revisions"][0]["source"] == "user"
+    assert replies[5]["html"] == "<h1>RPC</h1>"
+    assert replies[6]["deleted"] == path
+    assert replies[7]["docs"] == []
+
+
+def test_a_document_method_refuses_an_unknown_path_with_a_sentence(project):
+    errors = errors_of(
+        drive([{"id": 1, "method": "docs.read", "params": {"path": "docs/nope.html"}}])
+    )
+    assert "docs/nope.html" in errors[1]
+
+
+def test_listing_documents_with_no_project_is_an_empty_list_rather_than_a_crash(project, monkeypatch):
+    """The window asks on boot, before a folder may have been chosen."""
+    monkeypatch.setattr(folder_manager, "_current_folder", None)
+    replies = replies_of(drive([{"id": 1, "method": "docs.list", "params": {}}]))
+    assert replies[1] == {"docs": []}
+
+
+def test_an_html_fragment_arriving_from_the_window_is_sanitized_before_it_is_stored(project):
+    """The RPC is a boundary too: a window is not a trusted writer either."""
+    created = replies_of(
+        drive([{"id": 1, "method": "docs.create", "params": {"title": "Guard"}}])
+    )[1]
+    replies_of(
+        drive(
+            [
+                {
+                    "id": 2,
+                    "method": "docs.save",
+                    "params": {
+                        "path": created["path"],
+                        "html": "<h1>Guard</h1><script>alert(1)</script><p>ok</p>",
+                    },
+                }
+            ]
+        )
+    )
+    stored = (project / created["path"]).read_text(encoding="utf-8")
+    assert "script" not in stored.lower()
+    assert "<p>ok</p>" in stored
+
+def test_the_build_prompt_says_documents_exist(project):
+    """A tool the model is never told about is a tool it will not reach for.
+
+    The tools' own descriptions say *how* to edit a document; what a prompt has
+    to say is *when* -- otherwise "write me a report" comes back as a Markdown
+    file, which is the one outcome this workspace was built to replace.
+    """
+    from tonyagent.core.modes import get_mode
+
+    build = get_mode("build").system_prompt
+    assert "docs/" in build
+    assert "doc_" in build
+    assert "doc_replace_block" in build
+    # Mission writes documents too, and a long run that ends with the wrong
+    # kind of file has missed its objective.
+    assert "docs/" in get_mode("mission").system_prompt
+    # Plan may read a document but cannot write one, so its prompt promises
+    # neither -- a mode whose prompt and allow-list disagree is worse than
+    # either alone.
+    assert "doc_replace_block" not in get_mode("plan").system_prompt

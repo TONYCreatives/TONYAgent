@@ -1,5 +1,5 @@
 /**
- * Which workspace is in front: Agent, Code or Trajectory.
+ * Which workspace is in front: Agent, Code, Docs or Trajectory.
  *
  * **The nav owns it, and Code carries the same switch where its nav will be.**
  * It used to sit in the top bar. That bar now holds the tab strip, the track
@@ -12,14 +12,19 @@
  * a control to hunt for. Settings hides the app's nav entirely and has its own
  * way back, so it renders no switch.
  *
- * The three workspaces are peers and all three are named, for the reason the
+ * The workspaces are peers and every one of them is named, for the reason the
  * top-bar version gave: a single toggle labelled with the state you are *not*
  * in is a control people press the wrong way round.
  *
+ * **Docs is the fourth, and it is the second one that needs a project.** It is
+ * a workspace of documents rather than of files, but the documents *are* files
+ * in the project -- `docs/` inside the folder -- so it is disabled for the same
+ * reason Code is, and it is the same sentence on the tooltip.
+ *
  * **`settings` lights no segment, and that is deliberate.** The page is not a
- * view *of* the conversation the way these three are -- there is no transcript
- * behind it to come back to by pressing one of them -- so the switch is honest
- * about it, and `settings` is not one of the three it renders.
+ * view *of* the conversation the way these are -- there is no transcript behind
+ * it to come back to by pressing one of them -- so the switch is honest about
+ * it, and `settings` is not one of them.
  */
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
@@ -28,26 +33,30 @@ import { createPortal } from "react-dom";
 import { placeFixedMenu } from "./menuPlacement.js";
 import { useDismiss } from "./useDismiss.js";
 
-/** The three workspaces, and the names the switch uses for them. */
-export type ViewMode = "agent" | "code" | "trajectory";
+/** The workspaces, and the names the switch uses for them. */
+export type ViewMode = "agent" | "code" | "docs" | "trajectory";
 
 const LABELS: Record<ViewMode, string> = {
   agent: "Agent",
   code: "Code",
+  docs: "Docs",
   trajectory: "Trajectory",
 };
 
 const HINTS: Record<ViewMode, string> = {
   agent: "The conversation, its run panel and the project's files",
   code: "Read and edit this project's files",
+  docs: "Write a document, and let the assistant edit it with you",
   trajectory: "Every event the agent produced, in order: calls, arguments, outputs and diffs",
 };
 
 interface Props {
-  /** The mode in front. `settings` matches none of the three. */
+  /** The mode in front. `settings` matches none of them. */
   mode: ViewMode | "settings";
   /** True when a project is open, so the code half has something to show. */
   canCode: boolean;
+  /** True when a project is open, so there is a folder to keep documents in. */
+  canDocs: boolean;
   onChange: (mode: ViewMode) => void;
   /** The group's name in the accessibility tree. */
   label?: string;
@@ -64,16 +73,23 @@ interface Props {
  * place it no longer lives in is how a stylesheet starts documenting a layout
  * that stopped existing.
  */
-export function ViewSwitch({ mode, canCode, onChange, label = "View" }: Props) {
+export function ViewSwitch({ mode, canCode, canDocs, onChange, label = "View" }: Props) {
   return (
     <div className="viewswitch" role="group" aria-label={label}>
       {(Object.keys(LABELS) as ViewMode[]).map((name) => {
-        const disabled = name === "code" && !canCode;
+        const disabled = (name === "code" && !canCode) || (name === "docs" && !canDocs);
         return (
           <button
             key={name}
             type="button"
             className={`viewswitch-option${name === mode ? " is-active" : ""}`}
+            /*
+              The workspace's own name, on the element. It is what `--press` and
+              the capture script address the switch by -- a selector built from
+              the label would break the day a label is reworded, and this one is
+              the same string the rest of the app uses for the mode.
+            */
+            data-view={name}
             aria-pressed={name === mode}
             disabled={disabled}
             title={disabled ? "Choose a project folder first" : HINTS[name]}
@@ -118,13 +134,15 @@ export interface ViewMenuItem {
 export function RailViewButton({
   mode,
   canCode,
+  canDocs,
   onChoose,
   glyphs,
 }: {
   mode: ViewMode | "settings";
   canCode: boolean;
+  canDocs: boolean;
   onChoose: (mode: ViewMode) => void;
-  /** The three drawings, built by the rail so they share its frame. */
+  /** The drawings, built by the rail so they share its frame. */
   glyphs: Record<ViewMode, ReactNode>;
 }) {
   const [open, setOpen] = useState(false);
@@ -179,12 +197,13 @@ export function RailViewButton({
             }}
           >
             {(Object.keys(LABELS) as ViewMode[]).map((name) => {
-              const disabled = name === "code" && !canCode;
+              const disabled = (name === "code" && !canCode) || (name === "docs" && !canDocs);
               return (
                 <button
                   key={name}
                   type="button"
                   role="menuitemradio"
+                  data-view={name}
                   aria-checked={name === current}
                   className={`viewmenu-item${name === current ? " is-active" : ""}`}
                   disabled={disabled}

@@ -46,18 +46,20 @@ so keeping them would have meant a second catalogue implementation returning
 - Tool calls draw as a run, not a log: one line per call with a status node in the gutter, a spine joining the calls of a turn, and a permission card above the composer (the modal stays for destructive confirmation, with Enter/Escape parity)
 - Three-pane agent workspace: persistent navigation on the left (chats, project, skills), the conversation in the centre, the run panel on the right (status, plan, activity, files touched). The panes dock at wide widths and collapse to a rail and a strip, then to overlays, as the window narrows
 - **Code viewer**: browse the project tree and open any file — source with syntax highlighting, images, Markdown rendered or as source, CSV/TSV as a grid. Three colour palettes (VSCode's Dark+, Light+ and Monokai). Read-only by default with a per-file toggle; **locked while a turn is running**, so a file cannot be typed into while the agent is writing it. When you do edit and save, the change is written atomically and the next message tells the agent which file and which lines changed, so its picture of your code is never stale
-- **Agent / Code workspaces** from the switch in the navigation header. Code mode is the same three-column shell: the project explorer moves into the nav's column, the editor takes the centre, and the same conversation and composer move into the **Assistant panel** in the context column, so leaving the transcript for the project does not mean losing either. The assistant floats over the file before the editor loses its reading width; session tabs stay in Agent
+- **Agent / Code / Docs workspaces** from the switch in the navigation header. Code mode is the same three-column shell: the project explorer moves into the nav's column, the editor takes the centre, and the same conversation and composer move into the **Assistant panel** in the context column, so leaving the transcript for the project does not mean losing either. The assistant floats over the file before the editor loses its reading width; session tabs stay in Agent
+- **Docs workspace**: a rich-text editor over the project's own files. A document is `docs/<name>.html` in the folder, so it is a file your tools, your editor and `git` can see — and the assistant writes it with the same `doc_*` tools it uses for anything else. The page is written in the centre column with the same conversation in the Assistant panel beside it; the agent's edits land in the document while the turn is still running, every write records the version it replaced, and one **Undo** puts it back. Where the assistant has to float, the page keeps its reading width instead of being covered by the panel — a file is read in fragments, a document is read as lines that run on
 - **Two tracks:** a conversation is either a **Chat** (plain conversation) or a **Build** (the working modes), switched in the title bar. The composer offers one mode chip with a popover (Chat / Build / Plan / Mission / Skills) for the open track, and crossing tracks mints a new conversation in the other track rather than converting the one you are in, so nothing is cleared and no chat changes what it was written as.
 - **Trajectory and Usage:** the run card opens a full **Trajectory** view of the turn's events (the debugging view behind the transcript). **Usage** is a tab of Agent with request, token, reasoning and spend figures over a chosen window — the rail opens it beside the chat, and its close returns to the conversation. Settings is a full-window page with its own section nav, not a dialog.
 - **Desktop pet**: a small always-on-top **circle** that says what the turn is doing right now — "Thinking", "Running read_file", "Needs your approval" — so a long turn can run while you are in another window. It is cut to a circle with a window region *and* has its system shadow turned off: the region takes the corners away, and DWM would otherwise paint the drop shadow to the window's rectangle and fill those corners back in with a dark halo. The corners are really gone — the desktop shows through, and a click there goes to whatever is behind instead of to the pet. The character is the app's own mark, and it *behaves*: it blinks, it works at a keyboard while the agent works, it hops when it wants you, and it falls asleep if nothing has happened for a while. Drag it anywhere by its artwork — the OS's own move loop, so it snaps like a normal window — and it comes back where you left it. It never takes focus (asking for attention must not steal the keyboard) and clicking it brings the app back. It is off until you turn it on from the rail
 - **Account view**: the usage panel counts what *this app* sent, which is not your provider's real total. One button opens your provider's own dashboard — activity, credits, API keys — in a browser window the app owns, with a persistent sign-in profile. It is a closed set of views, and the agent has no tool that can reach it
 
-### Rich Tool Ecosystem (41 Tools)
-The core registers 41 tools across six categories. The registry is the source of truth; names here are grouped by capability.
+### Rich Tool Ecosystem (51 Tools)
+The core registers 51 tools across seven categories. The registry is the source of truth; names here are grouped by capability.
 
 | Category | Count | Tools |
 |----------|------:|-------|
 | **File** | 8 | `read`, `read_image`, `write`, `edit`, `delete_file`, `list_dir`, `sandbox_read_file`, `sandbox_list_files` |
+| **Documents** | 10 | `doc_list`, `doc_read`, `doc_create`, `doc_append`, `doc_insert`, `doc_replace_block`, `doc_remove_block`, `doc_replace_text`, `doc_set_title`, `doc_delete` |
 | **Search** | 2 | `grep`, `glob` |
 | **Shell & jobs** | 5 | `execute_command`, `execute_js`, `job_list`, `job_output`, `job_kill` |
 | **Network** | 2 | `http_request`, `web_fetch` |
@@ -112,6 +114,12 @@ The agent workspace at 1400px (both panes docked) and at 900px (rail and strip, 
 
 ![Agent workspace at 1400px](design-preview/baseline/1400x900.png)
 ![Agent workspace at 900px](design-preview/baseline/900x700.png)
+
+The Docs workspace at 1400px — the page, its list, the assistant editing it, and
+the notice that says so. The rest of that set (1600, 1100 and 900) is in
+`design-preview/docs/`; the same folder's README has the command that takes them.
+
+![Docs workspace at 1400px](design-preview/docs/1400x900.png)
 
 ---
 
@@ -333,7 +341,42 @@ Keys are **never written to config files**. Add and manage them in Settings; val
 "Debug why the Docker build is failing"
 "Scrape the pricing page from competitor.com and summarize"
 "Create a React component for a data table with sorting/filtering"
+"Add a next-steps section to the plan document"
+"Rewrite the second paragraph so it is one sentence shorter"
 ```
+
+### Documents
+
+The **Docs** workspace is a writing surface the agent can write in. It is a
+workspace beside Agent and Code in the switch at the top of the navigation, and
+like Code it needs a project folder — a document is `docs/<name>.html` inside
+that folder, not a record in a database:
+
+```text
+docs/quarterly-report.html     a page: headings, paragraphs, lists, quotes, code
+```
+
+- **Write in it.** Headings (H1–H3), paragraphs, bulleted and numbered lists,
+  quotes, code blocks, bold/italic/underline/strike and links. Saving is
+  automatic, shows as *Saved* in the page's header, and `Ctrl+S` writes now.
+- **Ask the assistant for the change you want** — "add a next-steps section",
+  "make the second paragraph shorter", "rename Acme to Northwind". It reads the
+  document first, then edits it with the `doc_*` tools by **block number**, so it
+  cannot silently rewrite the parts it did not look at.
+- **Edits land in the page while the turn runs**, not at the end of it, and the
+  page says who did it: *"The assistant edited this document"* with an **Undo**
+  beside it. Every write keeps the version it replaced, so Undo can be pressed
+  again to redo what it undid.
+- **The agent's document edits are writes**, and they carry the same
+  confirmation gate as `write` and `edit`. A prompt appears unless the project is
+  trusted or the permission level is Full — the same sentence every other write
+  in this app obeys.
+- **Pasting is sanitized twice**, on the way into the page and on the way to
+  disk: a copied web page contributes its words and its bold, and nothing that
+  can run.
+
+A document is a file, so it also appears in Code's explorer, can be opened in
+your own editor, and is versioned by `git` if the project uses it.
 
 ### Tool Confirmation Dialog
 
@@ -357,7 +400,7 @@ Only these exist — a table of keys that do nothing would be worse than no tabl
 | `Enter` | Send message |
 | `Shift+Enter` | New line in the composer |
 | `Escape` | Close sidebar / leave Settings / deny the permission card (`Enter` allows it) |
-| `Ctrl+S` / `Cmd+S` | Save the open file in Code mode |
+| `Ctrl+S` / `Cmd+S` | Save the open file in Code mode, or the open document in Docs |
 
 ---
 
@@ -395,7 +438,8 @@ The native Python window host serves the React/Vite bundle, exposes a narrow `py
 | **Headless core** | `src/tonyagent/headless/` | JSONL request/event server for the agent session |
 | **Core** | `src/tonyagent/core/` | Conversations, events, permissions, tools, usage and session orchestration |
 | **Providers** | `src/tonyagent/providers/` | OpenRouter, OpenCode Go, OpenCode Zen and local AirLLM adapters |
-| **Tools** | `src/tonyagent/tools/` | Registry-derived schemas and 41 registered tool implementations |
+| **Tools** | `src/tonyagent/tools/` | Registry-derived schemas and 51 registered tool implementations |
+| **Documents** | `src/tonyagent/docs/` | The Docs workspace's storage: `docs/<name>.html` in the project, the sanitizer a document passes on the way in and out, the block model the `doc_*` tools address, and the revision ring behind Undo |
 | **Sandbox** | `src/tonyagent/sandbox/` | Docker and WSL backends; local mode refuses sandbox-required execution; Windows Sandbox is a stub |
 | **Config** | `src/tonyagent/config/` | Settings, OS keyring integration and migration |
 
@@ -455,11 +499,12 @@ tonyagent/
 │   ├── cli/                # Terminal interface (`tony`)
 │   ├── config/             # Configuration & keyring
 │   ├── core/               # Session, events, modes, skills
+│   ├── docs/               # The Docs workspace: storage, sanitizer, revisions
 │   ├── folder/             # Project folder management
 │   ├── headless/           # JSONL server for the window
 │   ├── providers/          # OpenRouter, OpenCode Go/Zen, AirLLM
 │   ├── sandbox/            # Docker, WSL and local backends
-│   ├── tools/              # 41 registered tools
+│   ├── tools/              # 51 registered tools
 │   ├── window/             # pywebview host & desktop integration
 │   └── utils/              # Shared utilities
 ├── tests/

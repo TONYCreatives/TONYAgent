@@ -1,6 +1,6 @@
 # TONYAgent — Project Summary
 
-**Current architecture (2026-10-22):** Python `pywebview` desktop host + React/Vite frontend + separate headless Python core (JSONL over stdio). The core currently registers **41 tools** and **4 providers** (OpenRouter, OpenCode Go, OpenCode Zen, and local AirLLM, which is Chat-mode only). Current measured state: **Python 1685 passed / 24 skipped** (`-m "not docker"`), **TypeScript 996 passed** (160 suites), version **0.4.1**. The next UI pass is planned, not started: see [`design/AGENT_WORKSPACE_REFINE.md`](design/AGENT_WORKSPACE_REFINE.md).
+**Current architecture (2026-10-30):** Python `pywebview` desktop host + React/Vite frontend + separate headless Python core (JSONL over stdio). The core currently registers **51 tools** and **4 providers** (OpenRouter, OpenCode Go, OpenCode Zen, and local AirLLM, which is Chat-mode only). Current measured state: **Python 1773 passed / 25 skipped / 1 env-fail** (Docker daemon), **TypeScript 1256 passed**, version **0.4.1**. The newest workspace is **Docs** (2026-10-30): a rich-text page over `docs/<name>.html` in the project, edited by ten `doc_*` tools, with a bounded revision ring behind Undo. The next UI pass is planned, not started: see [`design/AGENT_WORKSPACE_REFINE.md`](design/AGENT_WORKSPACE_REFINE.md).
 
 **Verification note:** Historical test totals and build observations below refer to the dated snapshots in their entries; they are not a current test report. See the latest handoff section at the end before using any historical counts.
 
@@ -46,13 +46,15 @@ JSONL로 통신합니다. 현재 Tauri 또는 Tkinter 프론트엔드는 없습�
 | effort 선택 / Reasoning effort | ✅ | 모델별로 effort를 고르는 다이얼. **effort 목록이 있는 모델에만** 표시 — 조작할 수 없는 컨트롤은 장식이다 |
 | 대화 목록·이름 변경 / Conversations | ✅ | 디스크에 저장되는 대화 목록, 인라인 이름 변경(빈 이름 거부), 복제, 우클릭/⋯ 메뉴 |
 | 파일 도구 / File Tools | ✅ | read, write, edit, delete, list_dir, `sandbox_read_file`, `sandbox_list_files` |
+| 문서 도구 / Document Tools | ✅ | doc_list, doc_read, doc_create, doc_append, doc_insert, doc_replace_block, doc_remove_block, doc_replace_text, doc_set_title, doc_delete — 블록 번호로 편집하며 경로는 프로젝트 경계로 제한됩니다 |
+| Docs 워크스페이스 / Docs workspace | ✅ | 프로젝트의 `docs/<name>.html`을 리치 텍스트로 편집. 에이전트 편집은 턴이 도는 동안 페이지에 반영되고, 마지막 쓰기가 대체한 버전을 Undo로 되돌립니다 |
 | 검색 도구 / Search Tools | ✅ | grep (스트리밍, context_lines), glob (max_results) |
 | 쉘 도구 / Shell | ✅ | execute_command — 샌드박스 미기동 시 fail-closed |
 | 네트워크 도구 / Network | ✅ | http_request, SSRF 가드(내부 IP 차단) |
 | 브라우저 도구 / Browser | ✅ | navigate, click, type, eval, screenshot, get_text, wait_for, scroll, snapshot |
 | Sandbox | ✅ | Docker and WSL isolation backends; local mode is fail-closed for isolated execution; Windows Sandbox remains an unimplemented stub |
 | 헤드리스 코어 / Headless Core | ✅ | `AgentSession` + `EventBus`, GUI 무의존 |
-| IPC 프로토콜 / Sidecar | ✅ | stdio JSONL, 41개 메서드(`headless/server.py`의 핸들러 표 기준, `plan.get`만 프런트엔드 타입에 없음), 19개 이벤트(`core/events.py::EventType`) |
+| IPC 프로토콜 / Sidecar | ✅ | stdio JSONL, 47개 메서드(`headless/server.py`의 핸들러 표 기준, `plan.get`만 프런트엔드 타입에 없음), 20개 이벤트(`core/events.py::EventType`) |
 | 데스크톱 UI / Desktop UI | ✅ | React/Vite frontend hosted in a native `pywebview` window; Python host owns the headless core process |
 | Theme | ✅ | Current desktop UI is dark-only and uses shared CSS design tokens |
 | 마크다운 렌더링 / Markdown | ✅ | 어시스턴트 텍스트를 토큰 트리로 파싱해 React 엘리먼트로 렌더 (HTML 문자열 없음, 위험 URL/원격 이미지 차단) |
@@ -1362,3 +1364,49 @@ navigation, centre conversation, live context panel), a single signal hue for
 live agent state, a launchpad, a run spine in the transcript, and a window-wide
 telemetry strip. It is phased over ~13–17 days in eight phases and lists the decisions that need
 to be made before any pixel changes. The current tree is clean and green.
+
+---
+
+## The Docs workspace (2026-10-30)
+
+**What it is.** A fourth workspace beside Agent, Code and Trajectory. A document
+is `docs/<name>.html` in the project folder — not a record in a store of its
+own — so the file tools, `grep`, the Code explorer, `git` and any editor on the
+machine already reach it.
+
+**Layers.**
+
+| Layer | Where | What it owns |
+|---|---|---|
+| Storage | `src/tonyagent/docs/store.py` | The `docs/` folder, the sanitizer a document passes in both directions, the block model, and the revision ring behind Undo |
+| Tools | `src/tonyagent/tools/doc_tools.py` | The agent's ten `doc_*` verbs: block-numbered edits, `doc.changed` on the session bus, the same confirmation flags as `write`/`edit` |
+| RPC | `src/tonyagent/headless/server.py` | `docs.list`, `docs.read`, `docs.create`, `docs.save`, `docs.delete`, `docs.undo` |
+| UI | `app/src/DocEditor.tsx`, `DocList.tsx`, `docs.ts`, `styles/docs.css` | The page, its toolbar, the list, the DOM-boundary sanitizer, and the workspace's grid |
+
+**Decisions worth keeping.**
+
+- **Blocks, not strings.** `doc_read` numbers the top-level elements and the
+  writers take that index, because a model asked to reproduce a whole document
+  to change one sentence fails quietly.
+- **The page's DOM is written once.** Re-rendering `innerHTML` from a prop loses
+  the caret and the native undo stack; the echo guard in `DocEditor` is what
+  keeps a save from rewriting the page the user is typing in.
+- **Two sanitizers.** Disk and DOM are different boundaries and neither side may
+  assume the other ran.
+- **The page steps aside** for the floating assistant below 1247, where Code's
+  viewer is deliberately covered: a file is read in fragments, a document is
+  read as lines that run on.
+- **Undo is a write.** Restoring a version is recorded like any other, so
+  undoing an undo works; the ring is per document, in memory, bounded at 40.
+
+**Measured.** Python 1773 passed / 25 skipped / 1 env-fail (Docker daemon,
+pre-existing), TypeScript 1256 passed, `npx tsc --noEmit` clean, `npm run build`
+clean, `scripts/audit_reduced_motion.py` clean. Captures at 1600, 1400, 1100 and
+900 in `design-preview/docs/`.
+
+**한국어 요약.** Docs는 프로젝트의 `docs/<이름>.html`을 리치 텍스트로 편집하는 네 번째
+워크스페이스입니다. 에이전트는 `doc_*` 도구 10개로 **블록 번호**를 지정해 편집하고, 그
+변경은 턴이 도는 동안 `doc.changed` 이벤트로 페이지에 바로 반영됩니다. 모든 쓰기는 대체한
+버전을 기록하므로 Undo 한 번으로 되돌릴 수 있고, 되돌린 것도 다시 되돌릴 수 있습니다.
+문서 경로는 다른 파일 도구와 같은 프로젝트 경계를 지키며, 편집 도구는 `write`/`edit`과
+동일한 확인 게이트를 가집니다.

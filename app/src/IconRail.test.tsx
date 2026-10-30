@@ -49,6 +49,7 @@ async function renderRail(over: Partial<React.ComponentProps<typeof IconRail>> =
       updateAvailable={false}
       view="agent"
       canCode
+      canDocs
       onViewChange={() => {}}
       {...over}
     />,

@@ -152,6 +152,12 @@ _READ_ONLY_TOOLS = frozenset({
     # "write the file" is still refused in Plan mode at the write.
     "list_skills",
     "run_skill",
+    # The document readers. `doc_read` and `doc_list` look at the project's
+    # Docs folder and change nothing, so they are reads -- but they are
+    # *looking* reads (see `_LOOKING_TOOLS` below), not the note-to-self kind.
+    # The writers are in the mutating set.
+    "doc_list",
+    "doc_read",
     "glob",
     "grep",
     "sandbox_read_file",
@@ -201,6 +207,20 @@ _MUTATING_TOOLS = _READ_ONLY_TOOLS | {
     # Stopping a background job is a change to the machine, so it sits with the
     # other mutating tools rather than with the two readers above.
     "job_kill",
+    # Writing a document. These are file writes with a document's grammar: each
+    # one is confined to the project, replaces content, and carries the same
+    # confirmation flag as `write` and `edit` -- so a Plan turn cannot rewrite a
+    # page any more than it can rewrite a source file, and a window that wants
+    # the edits to land without asking says so through the project's trust flag
+    # or the Full rung, exactly as it would for any other write.
+    "doc_create",
+    "doc_append",
+    "doc_insert",
+    "doc_replace_block",
+    "doc_remove_block",
+    "doc_replace_text",
+    "doc_set_title",
+    "doc_delete",
 }
 
 #: The read-only tools that *look at something*: the project, the sandbox, the
@@ -217,6 +237,10 @@ _LOOKING_TOOLS = frozenset({
     "read",
     "read_image",
     "list_dir",
+    # Reading a document is reading the project: a Chat conversation is about
+    # the conversation, and a page of the user's writing is not one.
+    "doc_list",
+    "doc_read",
     "glob",
     "grep",
     "sandbox_read_file",
@@ -456,7 +480,18 @@ _BUILD = Mode(
         "folder. Make the change the user asked for: read what you need, edit "
         "the files, and run whatever verifies the result. Prefer editing an "
         "existing file over creating a new one. When you are done, say what "
-        "you changed and how you know it works."
+        "you changed and how you know it works. "
+        # The Docs workspace, in the one sentence the model needs. The tools'
+        # own descriptions say how to use them; what a prompt has to say is
+        # *when*: a user asking for a document wants a document, not a
+        # Markdown file, and a page already open is the one they mean.
+        "This project has a Docs workspace: rich-text pages at `docs/*.html`, "
+        "which the user edits in this app. When they ask for a document, a "
+        "report, a plan, notes or a rewrite of a page, work on it with the "
+        "`doc_*` tools -- `doc_list` and `doc_read` first, then "
+        "`doc_replace_block` or `doc_append` -- rather than writing Markdown "
+        "with `write`. Those tools edit by block number, so you can change one "
+        "section without retyping the page, and the user sees each edit land."
     ),
     allowed_tools=_MUTATING_TOOLS | _HOST_SCREEN_TOOLS,
     writes=True,
@@ -487,7 +522,12 @@ _MISSION = Mode(
         "question. Work towards it to completion: break it down, take the "
         "steps, verify each one, and keep going past the first thing that "
         "does not work. Do not stop to ask whether to continue. Report the "
-        "outcome when the objective is met or genuinely blocked."
+        "outcome when the objective is met or genuinely blocked. "
+        # Mission can write documents too, and a long run that ends with a
+        # Markdown file where a page was wanted has missed the objective.
+        "Documents in this project are rich-text pages at `docs/*.html`, "
+        "edited with the `doc_*` tools by block number; use them when the "
+        "objective is writing or revising one."
     ),
     allowed_tools=_MUTATING_TOOLS,
     writes=True,

@@ -32,8 +32,13 @@ app/dist/
 # except for the captures the plan names and the two files that describe them.
 # Phase 8's icon sheet is the same kind of exception: the weight table is
 # argued from it, and a PNG nobody can open is not evidence.
+#
+# `docs/` joins them with the Docs workspace: the page stepping aside for the
+# floating assistant is a rule a reader has to *see*, and the capture is the
+# only place the four widths are compared.
 design-preview/*
 !design-preview/baseline/
+!design-preview/docs/
 !design-preview/icons-sheet.png
 !design-preview/index.html
 !design-preview/README.md

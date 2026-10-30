@@ -1853,6 +1853,127 @@ describe("Code mode takes over the window", () => {
     assert.ok(one(container, ".main"), "the editor column is missing");
   });
 
+  /**
+   * The Docs workspace, mounted with one document in it.
+   *
+   * The replies are the shapes `docs.list` and `docs.read` send -- a summary row
+   * and a full document with its revisions -- because the point of these tests is
+   * the wiring between the window and the core, not the sanitizer (which has its
+   * own file, `docs.test.ts`).
+   */
+  const DOC_PATH = "docs/plan.html";
+  const docReply = (html: string) => ({
+    path: DOC_PATH,
+    title: "Plan",
+    html,
+    text: "Plan",
+    chars: html.length,
+    words: 4,
+    updated_at: 1,
+    revisions: [],
+  });
+
+  const mountDocs = (results: Record<string, unknown> = {}) =>
+    mountCode({
+      "docs.list": {
+        docs: [{ path: DOC_PATH, title: "Plan", chars: 30, words: 4, updated_at: 1 }],
+      },
+      "docs.read": docReply("<h1>Plan</h1><p>Ship it.</p>"),
+      // The save answers with the document it stored, which is what the core
+      // does: the reply is the new revision list and the counts, and the window
+      // takes its next state from it rather than from what it hoped it wrote.
+      "docs.save": (request: { params: { html: string } }) => docReply(request.params.html),
+      ...results,
+    });
+
+  test("Docs is the other editor workspace: a list, a page, the assistant", async () => {
+    const { container, transport } = await mountDocs();
+
+    await switchTo(container, "Docs");
+    await wait(40);
+
+    assert.equal(container.querySelector(".app")!.getAttribute("data-mode"), "docs");
+    assert.ok(one(container, ".doclist"), "no document list");
+    assert.ok(one(container, ".main"), "the page column is missing");
+    // The rail and the chat tabs belong to Agent, exactly as they do in Code.
+    assert.equal(one(container, ".rail"), null, "the chat rail came along");
+    assert.equal(all(container, ".tab-title").length, 0, "the chat tabs came along");
+    // The list is read on entry, and the conversation is the *same* conversation
+    // in the column beside the page -- one composer, not a second one.
+    assert.ok(transport.methods().includes("docs.list"), "the list was never read");
+    assert.ok(one(container, ".helper .composer-inner textarea"), "no assistant composer");
+    assert.equal(all(container, ".composer").length, 1, "the conversation was duplicated");
+  });
+
+  test("a document opens into the page, and typing writes it back", async () => {
+    const { container, transport } = await mountDocs();
+    await switchTo(container, "Docs");
+    await wait(40);
+
+    // Before a row is chosen the pane is a signpost rather than a blank sheet.
+    assert.equal(one(container, ".doc-surface"), null, "an empty page was drawn");
+    await click(one(container, ".docrow-open")!);
+    await wait(40);
+
+    const surface = one(container, ".doc-surface")!;
+    assert.match(surface.innerHTML, /Ship it\./, "the document did not reach the page");
+    assert.ok(transport.methods().includes("docs.read"));
+
+    // Typing reports markup upward; the App debounces the write, so the save
+    // arrives on its own timer rather than on the keystroke.
+    await act(async () => {
+      surface.innerHTML = "<h1>Plan</h1><p>Changed.</p>";
+      surface.dispatchEvent(new domWindow.Event("input", { bubbles: true }));
+    });
+    assert.equal(one(container, ".doc")!.getAttribute("data-state"), "dirty");
+    await wait(900);
+
+    const saved = transport.sent.filter((request) => request.method === "docs.save").pop();
+    assert.ok(saved, "typing never reached the core");
+    assert.match(String((saved!.params as { html: string }).html), /Changed\./);
+    assert.equal((saved!.params as { path: string }).path, DOC_PATH);
+  });
+
+  test("the assistant's edit arrives in the page while the turn runs", async () => {
+    // The one that makes this a Docs workspace rather than a text box: a
+    // `doc.changed` frame from the core reloads the open document *without* the
+    // user having asked, so a write made mid-turn is on screen when it happens.
+    let reads = 0;
+    const { container, transport } = await mountDocs({
+      "docs.read": () => {
+        reads += 1;
+        return docReply(
+          reads > 1
+            ? "<h1>Plan</h1><p>Rewritten by the assistant.</p>"
+            : "<h1>Plan</h1><p>Ship it.</p>",
+        );
+      },
+    });
+    await switchTo(container, "Docs");
+    await wait(40);
+    await click(one(container, ".docrow-open")!);
+    await wait(40);
+    assert.match(one(container, ".doc-surface")!.innerHTML, /Ship it\./);
+
+    await push(() => {
+      transport.emit({
+        event: true,
+        type: "doc.changed",
+        seq: 1,
+        turn_id: "turn-1",
+        payload: { path: DOC_PATH, title: "Plan", source: "agent" },
+      } as CoreEvent);
+    });
+    await wait(60);
+
+    assert.match(
+      one(container, ".doc-surface")!.innerHTML,
+      /Rewritten by the assistant\./,
+      "the page did not redraw for an edit it did not make",
+    );
+    assert.ok(reads > 1, "the core was never asked what the document says now");
+  });
+
   test("the trajectory tab shows the raw traffic, full width", async () => {
     const { container } = await mount();
 

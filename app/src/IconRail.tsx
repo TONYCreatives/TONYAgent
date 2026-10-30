@@ -64,6 +64,8 @@ interface Props {
   view: ViewMode | "settings";
   /** True when a project is open, so the code half has something to show. */
   canCode: boolean;
+  /** True when a project is open, so there is a folder to keep documents in. */
+  canDocs: boolean;
   onViewChange: (mode: ViewMode) => void;
 }
 
@@ -79,17 +81,18 @@ interface Props {
  */
 
 /**
- * The three workspaces, in the rail's own 20px frame.
+ * The workspaces, in the rail's own 20px frame.
  *
- * One current-view button needs all three, because the menu shows the choice
+ * One current-view button needs all of them, because the menu shows the choice
  * rather than only the state -- the glyph has to change when the menu does.
- * A bubble, a pair of angle brackets and a trace: three shapes that are told
- * apart at a glance in a 20px strip, and none of them is the usage chart's
- * baseline or the search mark beside them.
+ * A bubble, a pair of angle brackets, a written page and a trace: four shapes
+ * that are told apart at a glance in a 20px strip, and none of them is the
+ * usage chart's baseline or the search mark beside them.
  */
 const VIEW_GLYPHS: Record<ViewMode, ReactNode> = {
   agent: <Icon name="agent" size={20} />,
   code: <Icon name="code" size={20} />,
+  docs: <Icon name="doc" size={20} />,
   trajectory: <Icon name="trajectory" size={20} />,
 };
 
@@ -140,6 +143,7 @@ export function IconRail({
   updateAvailable,
   view,
   canCode,
+  canDocs,
   onViewChange,
 }: Props) {
   // No Sandbox entry. It used to sit directly above Settings and open the same
@@ -281,6 +285,7 @@ export function IconRail({
       <RailViewButton
         mode={view}
         canCode={canCode}
+        canDocs={canDocs}
         onChoose={onViewChange}
         glyphs={VIEW_GLYPHS}
       />

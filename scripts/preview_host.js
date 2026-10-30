@@ -41,6 +41,113 @@
 
   const PROJECT = "C:/Users/tony/work/tonyagent";
 
+  /*
+   * The Docs workspace's tape: two documents and their history.
+   *
+   * `docs.read`'s reply is a document -- html, its plain text, counts, and the
+   * versions a write replaced. The first one carries an `agent` revision so a
+   * capture shows the notice that says the assistant edited the page and offers
+   * the undo: that bar is the whole difference between a live document and a
+   * page that edited itself, and it is the state a photograph is for.
+   */
+  const DOCUMENTS = {
+    "docs/provider-registry.html": {
+      path: "docs/provider-registry.html",
+      title: "Provider registry: chat-only is a kind",
+      html:
+        "<h1>Provider registry: chat-only is a kind</h1>" +
+        "<p>The registry currently answers two different questions with one flag. " +
+        "<strong>Chat-only</strong> means a provider can be used in a conversation and " +
+        "nowhere else, and it is read in four places that do not agree about it.</p>" +
+        "<h2>What changes</h2>" +
+        "<ul><li>A provider declares a <em>kind</em>: <code>hosted</code>, <code>local</code> or <code>chat</code>.</li>" +
+        "<li><code>available_providers()</code> filters on the kind, not on a flag.</li>" +
+        "<li>The factory stops carrying its own copy of the rule.</li></ul>" +
+        "<h2>Why not leave it</h2>" +
+        "<blockquote>A flag that four modules interpret is four rules, and the day they " +
+        "disagree is the day a chat model is offered tool schemas it cannot use.</blockquote>" +
+        "<p>The migration is one pass over <code>providers/</code> and a test per mode, " +
+        "and it is <strong>smaller</strong> than the next bug it prevents.</p>" +
+        "<h2>Next</h2>" +
+        "<ol><li>Land the kind on the base class.</li><li>Move the filter into the registry.</li>" +
+        "<li>Sweep the factory and the tests.</li></ol>",
+      text: "Provider registry: chat-only is a kind",
+      chars: 1180,
+      words: 137,
+      updated_at: START - 240,
+      revisions: [
+        {
+          id: "r3",
+          at: START - 240,
+          source: "agent",
+          title: "Provider registry: chat-only is a kind",
+          html: "<h1>Provider registry: chat-only is a kind</h1><p>The registry currently answers two different questions with one flag.</p>",
+        },
+      ],
+    },
+    "docs/sandbox-notes.html": {
+      path: "docs/sandbox-notes.html",
+      title: "Sandbox notes",
+      html:
+        "<h1>Sandbox notes</h1>" +
+        "<p>WSL is enough for this project; Docker remains the backend to prefer when it is " +
+        "running, because it is the only one with cgroup limits.</p>" +
+        "<ul><li>Network is off by default (<code>unshare -n</code>).</li>" +
+        "<li>Files the agent writes land as the user's own.</li></ul>",
+      text: "Sandbox notes",
+      chars: 320,
+      words: 47,
+      updated_at: START - 5400,
+      revisions: [],
+    },
+  };
+
+  const DOC_ROWS = Object.values(DOCUMENTS).map((doc) => ({
+    path: doc.path,
+    title: doc.title,
+    chars: doc.chars,
+    words: doc.words,
+    updated_at: doc.updated_at,
+  }));
+
+  /*
+   * A mutable copy of the tape, so the window's own writes are visible to the
+   * next read. A fixture that answered every read from the original would show a
+   * save that appeared to do nothing -- the one thing a preview exists to make
+   * visible.
+   */
+  const STORE = JSON.parse(JSON.stringify(DOCUMENTS));
+
+  const rowFor = (path) => {
+    const doc = STORE[path];
+    if (!doc) return null;
+    return { path: doc.path, title: doc.title, chars: doc.chars, words: doc.words, updated_at: doc.updated_at };
+  };
+
+  const docAfterWrite = (path, html, source) => {
+    const before = STORE[path];
+    const revision = {
+      id: `r${Date.now()}`,
+      at: Date.now() / 1000,
+      source,
+      title: before ? before.title : "",
+      html: before ? before.html : "",
+    };
+    const title = /<h[123][^>]*>(.*?)<\/h[123]>/i.exec(html || "");
+    const next = {
+      path,
+      title: title ? title[1].replace(/<[^>]+>/g, "").trim() : path.replace(/^docs\//, ""),
+      html: html || "",
+      text: "",
+      chars: (html || "").length,
+      words: (html || "").replace(/<[^>]+>/g, " ").trim().split(/\s+/).filter(Boolean).length,
+      updated_at: Date.now() / 1000,
+      revisions: [revision, ...((before && before.revisions) || [])],
+    };
+    STORE[path] = next;
+    return next;
+  };
+
   const REPLIES = {
     ping: { ok: true },
     state: {
@@ -140,11 +247,30 @@
       ],
     },
     "conversations.switch": { conversation: conversation("preview-chat", "Provider registry refactor", START + 120, PROJECT) },
+    // The Docs workspace: the list, one document per path, and the three writes
+    // the window can make. Each is a function of the request, so a save answers
+    // with the document it "stored" -- the same shape the core sends.
+    "docs.list": () => ({ docs: Object.values(STORE).map((doc) => rowFor(doc.path)) }),
+    "docs.read": (req) => STORE[req.params.path] || Object.values(STORE)[0],
+    "docs.save": (req) => docAfterWrite(req.params.path, req.params.html, "user"),
+    "docs.undo": (req) => {
+      const doc = STORE[req.params.path];
+      const version = doc && doc.revisions && doc.revisions[0];
+      if (!version) return doc;
+      return docAfterWrite(req.params.path, version.html, "restore");
+    },
+    "docs.create": () => {
+      const path = "docs/untitled-document.html";
+      return docAfterWrite(path, "<h1>Untitled document</h1>", "user");
+    },
+    "docs.delete": (req) => {
+      delete STORE[req.params.path];
+      return { deleted: req.params.path };
+    },
   };
 
   const frame = (type, payload, turnId, extra) =>
     JSON.stringify({ event: true, type, seq: (seq += 1), turn_id: turnId || null, payload, ...(extra || {}) });
-
   const say = (...frames) => push && push(frames);
 
   const result = (status, output, summary, extra) => ({
@@ -288,7 +414,10 @@
         push && push([JSON.stringify({ id: request.id, error: { message: `no preview for ${request.method}` } })]);
         return;
       }
-      push && push([JSON.stringify({ id: request.id, result: reply })]);
+      // A reply may be a function of the request, for the methods whose answer
+      // depends on what was asked -- a document read is the path it named.
+      const value = typeof reply === "function" ? reply(request) : reply;
+      push && push([JSON.stringify({ id: request.id, result: value })]);
     }, 5);
   }
 

@@ -2,7 +2,7 @@
 
 Two frontends over one core. `tonyagent.window` draws it in a webview;
 `tonyagent.cli` draws it in a terminal, either as a full-screen interface or as
-lines. Neither owns the agent — the 41 tools, the gates and the event bus all
+lines. Neither owns the agent — the 51 tools, the gates and the event bus all
 live in `tonyagent.core`, and both reach them the same way, over newline-
 delimited JSON on a pipe.
 

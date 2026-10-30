@@ -32,7 +32,15 @@ from tonyagent.headless.server import StdioServer
 from tonyagent.providers.base import ChatMessage
 from tonyagent.tools.base import ToolResultStatus
 
-MUTATING = {"write", "edit", "delete_file", "execute_command"}
+MUTATING = {
+    "write", "edit", "delete_file", "execute_command",
+    # The document writers. In this set rather than merely registered, because a
+    # page in the Docs workspace is a file in the project: a mode that cannot
+    # rewrite a source file must not be able to rewrite a document either, and
+    # the two assertions below are what say so.
+    "doc_create", "doc_append", "doc_insert", "doc_replace_block",
+    "doc_remove_block", "doc_replace_text", "doc_set_title", "doc_delete",
+}
 
 
 # The autouse "put the process-wide Full flag back" fixture is gone, and its
@@ -192,6 +200,10 @@ LOOKING = {
     "read",
     "read_image",
     "list_dir",
+    # The document readers: a page in `docs/` is project content, so reading one
+    # is looking at the project. Chat is the mode that cannot look.
+    "doc_list",
+    "doc_read",
     "glob",
     "grep",
     "sandbox_read_file",

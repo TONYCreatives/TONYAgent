@@ -1,16 +1,22 @@
 # NEXT_SESSION.md — TONYAgent Handoff
 
 **Project:** TONYAgent — local-first desktop AI agent
-**Last updated:** 2026-10-27, after **the agent-workspace refine, Phases 4–8**
+**Last updated:** 2026-10-30, after **the Docs workspace** — a fourth workspace
+beside Agent, Code and Trajectory: a rich-text page over `docs/<name>.html` in
+the project, the same conversation in the Assistant panel beside it, ten `doc_*`
+tools that edit the page by block number while the turn runs, and an Undo that
+restores the version the last write replaced. See "2026-10-30: the Docs
+workspace" below.
+**Current state:** **51 tools, 4 providers** (`airllm`, `opencode-go`,
+`opencode-zen`, `openrouter`), version **0.4.1**. Re-measured 2026-10-30:
+**Python 1773 passed / 25 skipped / 1 env-fail** (Docker daemon, pre-existing),
+**TypeScript 1256 passed** (app suite).
+**Was:** 2026-10-27, after **the agent-workspace refine, Phases 4–8**
 — the transcript draws a run (tool rows, air-gutter spine, inline approval),
 Code mode is the same three-column shell (container-query assistant collapse),
 the interface glyphs come from one registry at one drawn weight, and the
 finish is in (signal, display type, ambient motion, pet as the orb's presence).
 See "2026-10-27: workspace refine complete" below.
-**Current state:** **41 tools, 4 providers** (`airllm`, `opencode-go`,
-`opencode-zen`, `openrouter`), version **0.4.1**. Re-measured 2026-10-27:
-**Python 1690 passed / 24 skipped / 1 env-fail** (Docker daemon, pre-existing),
-**TypeScript 1215 passed** (app suite, incl. 97 icon + signal assertions).
 **Was:** 2026-10-22, after **the AirLLM / chat-only pass and the
 workspace-refine plan** — the local provider is registered and gated to Chat
 mode, the page-API gate matches the bridge again, and a reviewable plan for the
@@ -359,6 +365,68 @@ Ten phases of work landed since the MSVC blocker was cleared:
 These phases were written against the Tkinter UI, which is no longer in the source:
 the shell is `tonyagent.window` (pywebview) and the Tkinter modules are gone. See
 sections 1.3-1.6 and 1.13-1.17 for what each phase changed and why.
+
+---
+
+## 2026-10-30: the Docs workspace
+
+**What it is.** A fourth workspace in the switch: Agent, Code, **Docs**,
+Trajectory. A document is `docs/<name>.html` in the project folder — the same
+kind of object the project already has, so the file tools, `grep`, the Code
+explorer, `git` and the user's own editor all reach it, and the agent needed no
+new vocabulary to reason about where its work landed.
+
+**The page.** A `contentEditable` surface whose DOM is written once per document
+and then owned by the browser, because re-rendering `innerHTML` from a prop on
+every keystroke loses the caret, the selection and the native undo stack. The
+toolbar is `execCommand` (deprecated, and the only editing API every WebView2
+build has) behind `canFormat`, which is what keeps the rest of the editor
+testable in jsdom. Formatting is words rather than `B I U S`: an italic capital
+"I" in Inter at 13px is one slanted stroke and read as a slash between the other
+three marks, so the row said `B / U S`.
+
+**The tools.** Ten: `doc_list`, `doc_read`, `doc_create`, `doc_append`,
+`doc_insert`, `doc_replace_block`, `doc_remove_block`, `doc_replace_text`,
+`doc_set_title`, `doc_delete`. They address a document as **numbered blocks**
+(`doc_read` numbers them, the writers take the index), because asking a model to
+reproduce a 4KB HTML document to change one sentence is a request it fails at
+quietly. `doc_replace_text` is the other half: the words without the markup.
+Every path goes through `tools.workspace.confine`, and the writers carry the
+same `destructive`/`requires_confirmation` flags as `write` and `edit` — a page
+is a file, and the gate that asks before an agent rewrites one is the same gate.
+
+**Two sanitizers, deliberately.** `docs/store.py` sanitizes what reaches the disk
+(the file is input from outside the next time it is opened); `app/src/docs.ts`
+sanitizes what reaches the DOM (a paste never passes through the core before it
+is on screen). Each was written against its own boundary, and neither assumes the
+other ran.
+
+**The page steps aside instead of being covered.** Code's viewer is *covered* by
+the floating assistant, and that is fine for a file read in fragments. A document
+is read as lines that run on: below `@container (max-width: 1247px)` the page's
+column gives up `--helper-w`, the chrome goes with it, and the toolbar wraps.
+Only the grid policy differs from Code; the numbers are the same tokens.
+
+**Live edits, and Undo.** A `doc.changed` event (`EventType.DOC_CHANGED`, emitted
+by the tools on the *session's* bus) reloads the open document mid-turn and shows
+"the assistant edited this document" with an Undo beside it. Undo is a real write
+of the version the last write replaced, recorded like any other, so undoing an
+undo works. The ring is in memory and bounded at 40 versions per document, per
+process: it exists so the paragraph the agent just rewrote can come back, not as
+a version-control system.
+
+**Tests.** `tests/unit/test_docs.py` (34): the sanitizer's actual shapes, block
+numbering, insert/replace/remove by index, text replacement, titles, the revision
+ring, the boundary on four spellings, the tools through the registry, the RPC
+end-to-end through `StdioServer`, and `doc.changed` on the session bus.
+`app/src/docs.test.ts`, `DocEditor.test.tsx` (the echo guard, every toolbar
+command, the paste interception, the notice, Ctrl+S, both empty states, and the
+list's two-step delete), three docs tests in `App.test.tsx` and five layout tests
+in `layout.test.ts`. The gate sweep's tables were extended by name — 51 tools,
+20 path parameters, and the document writers in `DESTRUCTIVE_TOOLS`.
+
+Re-measured: **Python 1773 passed / 25 skipped / 1 env-fail** (Docker daemon,
+pre-existing), **TypeScript 1256 passed**, typecheck clean, `npm run build` clean.
 
 ---
 
