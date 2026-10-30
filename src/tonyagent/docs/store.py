@@ -338,24 +338,35 @@ class Doc:
         return split_blocks(self.html)
 
     def to_dict(self) -> dict:
-        """The document's **head**: everything a page needs, and no history.
+        """The document's **head**: the page, its counts, and who wrote last.
 
-        The revisions used to travel here -- every superseded version with its
-        full html -- on every read *and every save*. A 25 KB document with a full
-        ring made each autosave reply about 42 times the size of the document,
-        which is a pipe that gets slower the more you write. The ring now lives
-        behind `docs.history`, and what the window needs on the typing path is
-        two facts: how many versions there are, and who wrote the last one.
+        Two things used to travel here and no longer do, both because a reply on
+        the typing path should be a function of the page and nothing else:
+
+        **The revisions.** Every superseded version with its full html rode on
+        every read *and every save*; a 25 KB document with a full ring answered
+        each autosave with about 43 times the document. The ring lives behind
+        `docs.history`, and what a page needs while it is being typed is two
+        facts: how many versions are retained, and who wrote the last one.
+
+        **The text.** `text` was `text_of(html)` -- the readable projection of a
+        string the reply already carries, so it doubled the payload to say the
+        same words twice. The window derives its own (`textOf` in `docs.ts`,
+        which it needs for the header's word count anyway), so a second copy over
+        the pipe bought nothing. `words` stays: it is the count the *core* takes
+        from the same projection, and the list rows read it.
         """
         latest = self.revisions[0] if self.revisions else None
         return {
             "path": self.path,
             "title": self.title,
             "html": self.html,
-            "text": self.text,
             "chars": len(self.html),
             "words": len(self.text.split()),
             "updated_at": self.updated_at,
+            # Superseded versions the ring still holds -- not writes since the
+            # document was created. Eviction means a long session reports 40,
+            # which is the number of versions the window can actually act on.
             "history_count": len(self.revisions),
             # No html: the window reads the newest revision's `source` to say who
             # last wrote the page ("the assistant edited this document"), and a

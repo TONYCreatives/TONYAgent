@@ -793,10 +793,11 @@ def test_the_document_methods_answer_through_the_stdio_server(project):
 def test_the_save_reply_is_the_head_and_grows_with_the_page_not_the_history(project):
     """The wire contract, measured: a full ring must not ride on every save.
 
-    The reply used to carry every superseded version with its html. A 25 KB
-    document with forty versions answered each autosave with a megabyte, so the
-    editor got slower the longer somebody wrote. The head is the page plus two
-    facts, and its size is a property of the document rather than of its past.
+    The reply used to carry every superseded version with its html, and then a
+    second copy of the page as derived `text`. A 24 KB document with forty
+    versions answered each autosave with a megabyte and then with twice the
+    document. The head is the page plus metadata, so its size is a property of
+    the document and of nothing else.
     """
     body = "<p>" + ("word " * 40) + "</p>"
     doc = store.create_doc("Cost", "\n".join([body] * 120))
@@ -805,27 +806,29 @@ def test_the_save_reply_is_the_head_and_grows_with_the_page_not_the_history(proj
 
     reply = store.read_doc(doc.path).to_dict()
     assert "revisions" not in reply, "the head still carries the ring"
+    assert "text" not in reply, "the head still carries the derived text"
     assert reply["history_count"] == store.HISTORY_DEPTH
     assert reply["latest_revision"]["source"] == "user"
-    assert set(reply) == {
+    # The exact contract, in the contract's order.
+    assert list(reply) == [
         "path",
         "title",
         "html",
-        "text",
         "chars",
         "words",
         "updated_at",
         "history_count",
         "latest_revision",
-    }
+    ]
     assert set(reply["latest_revision"]) == {"id", "at", "source", "title"}
 
     encoded = len(json.dumps(reply).encode("utf-8"))
     document = len(reply["html"].encode("utf-8"))
     print(f"reply {encoded} bytes for a {document}-byte document "
           f"({encoded / document:.2f}x); was {store.HISTORY_DEPTH} revisions inline")
-    # Under twice the document: the old shape was 42x at the same size.
-    assert encoded < document * 2 + 2048
+    # The page plus a few dozen bytes of metadata: anything near 2x means the
+    # derived text is back on the wire.
+    assert encoded < document * 1.05 + 1024
 
 
 def test_the_history_read_returns_every_version_with_its_html(project):
