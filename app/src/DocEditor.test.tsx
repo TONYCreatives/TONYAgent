@@ -126,6 +126,55 @@ describe("the document surface", () => {
     assert.equal(one(container, ".doc-surface"), written, "the page was replaced");
   });
 
+  test("an echo is compared as markup, not as the strings the browser emits", async () => {
+    // The core normalizes what it stores: `execCommand("bold")` emits `<b>` and
+    // the core answers `<strong>`, and Enter emits a `<div>` where the core
+    // answers a `<p>`. Comparing the raw strings made the guard miss on both,
+    // so the page was reassigned mid-typing and the caret left the paragraph.
+    const container = await render(
+      editor({
+        doc: docReply({
+          html: "<h1>Plan</h1>\n<p>Ship <strong>it</strong>.</p>\n<p>Second line</p>",
+        }),
+      }),
+    );
+    const surface = one(container, ".doc-surface")!;
+
+    const typed = "<h1>Plan</h1>\n<p>Ship <b>it</b>.</p><div>Second line</div>";
+    await act(async () => {
+      surface.innerHTML = typed;
+      surface.dispatchEvent(new domWindow.Event("input", { bubbles: true }));
+    });
+
+    await rerender(
+      editor({
+        doc: docReply({
+          html: "<h1>Plan</h1>\n<p>Ship <strong>it</strong>.</p>\n<p>Second line</p>",
+        }),
+      }),
+    );
+
+    // Untouched: the surface still holds what the browser produced, so the
+    // caret, the selection and the native undo stack survive the autosave.
+    assert.equal(surface.innerHTML, typed, "the echo of a save rewrote the page");
+  });
+
+  test("a document that really changed is still written into the page", async () => {
+    // The guard must not be weakened into "same path, ignore content": a
+    // different document has to replace what is on screen.
+    const container = await render(editor());
+    const surface = one(container, ".doc-surface")!;
+
+    await act(async () => {
+      surface.innerHTML = "<h1>Plan</h1><p>Mine.</p>";
+      surface.dispatchEvent(new domWindow.Event("input", { bubbles: true }));
+    });
+
+    await rerender(editor({ doc: docReply({ html: "<h1>Plan</h1><p>Theirs.</p>" }) }));
+
+    assert.equal(surface.innerHTML, "<h1>Plan</h1><p>Theirs.</p>", "a real change was ignored");
+  });
+
   test("a second document replaces the page", async () => {
     const container = await render(editor());
     const first = one(container, ".doc-surface")!;

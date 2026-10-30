@@ -31,6 +31,7 @@ import {
   format,
   insertHtml,
   isSafeHref,
+  normalizeMarkup,
   wordCount,
   type DocReply,
 } from "./docs.js";
@@ -105,6 +106,11 @@ export function DocEditor({
    * the page on every autosave. And a *different* page whose markup happens to
    * match the last one -- an empty document after a save that emptied one -- must
    * still replace what is on screen.
+   *
+   * `html` is what the browser emitted, kept raw. The comparison is on
+   * `normalizeMarkup` of both sides (see `docs.ts`), because the two strings are
+   * never equal for ordinary editing: bold arrives as `<b>` and the core answers
+   * `<strong>`, Enter arrives as a `<div>` and the core answers a `<p>`.
    */
   const emitted = useRef<{ path: string; html: string }>({ path: "", html: "" });
   /** The range to restore after a control in the toolbar takes the focus. */
@@ -118,6 +124,12 @@ export function DocEditor({
   // One document, written into the surface once. The dependency is the *path*
   // rather than the markup: a new path is a new page and must replace what is
   // there, while a new markup for the same path is the echo described above.
+  //
+  // The comparison is on normalized markup rather than on the raw strings --
+  // see `normalizeMarkup` in `docs.ts` for why the raw ones never match after
+  // Enter or bold. It is done here, on the prop change, rather than on every
+  // keystroke: `emit` still reports what the browser produced, and this runs
+  // once per reply.
   useEffect(() => {
     const element = surface.current;
     if (!element) return;
@@ -126,7 +138,15 @@ export function DocEditor({
       emitted.current = { path: "", html: "" };
       return;
     }
-    if (doc.path === emitted.current.path && doc.html === emitted.current.html) return;
+    if (
+      doc.path === emitted.current.path &&
+      normalizeMarkup(doc.html) === normalizeMarkup(emitted.current.html)
+    ) {
+      // The same document in the spelling the browser emitted: leave the DOM
+      // alone. Rewriting it is what moved the caret and killed the undo stack.
+      emitted.current = { path: doc.path, html: emitted.current.html };
+      return;
+    }
     element.innerHTML = doc.html;
     emitted.current = { path: doc.path, html: doc.html };
   }, [docPath, doc]);

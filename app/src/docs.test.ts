@@ -18,6 +18,7 @@ import { describe, test } from "node:test";
 import {
   docName,
   isSafeHref,
+  normalizeMarkup,
   relativeTime,
   sanitizeHtml,
   textOf,
@@ -69,6 +70,27 @@ describe("the sanitizer", () => {
     // idempotent, every autosave would rewrite the document.
     const once = sanitizeHtml("<h1>Title</h1><p>Body <strong>bold</strong></p>");
     assert.equal(sanitizeHtml(once), once);
+  });
+
+  test("the comparison form is the document, not the browser's spelling of it", () => {
+    // The echo guard's two sides: `execCommand` emits `<b>` and a `<div>` for
+    // Enter; the core stores `<strong>` and a `<p>`. One document, two
+    // spellings, and the guard has to see that.
+    assert.equal(
+      normalizeMarkup("<h1>Plan</h1>\n<p>Ship <b>it</b>.</p><div>Second line</div>"),
+      normalizeMarkup("<h1>Plan</h1>\n<p>Ship <strong>it</strong>.</p>\n<p>Second line</p>"),
+    );
+    // Not a free pass: a document whose content differs is a different document.
+    assert.notEqual(
+      normalizeMarkup("<p>Ship it.</p>"),
+      normalizeMarkup("<p>Ship that.</p>"),
+    );
+    // Nor is a lost mark the same document as one that kept it.
+    assert.notEqual(
+      normalizeMarkup("<p>Ship <b>it</b>.</p>"),
+      normalizeMarkup("<p>Ship it.</p>"),
+    );
+    assert.equal(normalizeMarkup(""), "");
   });
 
   test("text survives the round trip rather than its entities", () => {

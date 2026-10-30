@@ -272,6 +272,59 @@ function copyNode(node: Node, target: Node): void {
   copyChildren(element, target);
 }
 
+/**
+ * `fragment` in the form the core would store it, for comparing two documents.
+ *
+ * **Why the echo guard cannot compare the strings it has.** The surface is
+ * `contentEditable`, so what it emits is the browser's markup: `execCommand("bold")`
+ * produces `<b>`, Enter produces a `<div>`, and neither is what the core writes.
+ * The core aliases `<b>` to `<strong>` and normalizes every top-level run of text
+ * into a `<p>`. So the guard's two sides -- what this component emitted and what
+ * the save reply came back with -- are *the same document* in different
+ * spellings, and comparing them raw made the guard miss, reassign the page mid
+ * typing and throw the caret to the top.
+ *
+ * This is the comparison form, not a second sanitizer: it runs `sanitizeHtml`
+ * first (so the allow-list is applied by the code that already owns it) and then
+ * applies the one normalization the browser needs and the core does -- a
+ * top-level run of text becomes a paragraph, and empty paragraphs and
+ * whitespace-only gaps between blocks are dropped. Both sides go through it, so
+ * the *content* still has to match: a document whose text, marks or blocks
+ * differ does not normalize to the same string.
+ */
+export function normalizeMarkup(fragment: string): string {
+  const source = scratch();
+  source.innerHTML = sanitizeHtml(fragment);
+  const pieces: string[] = [];
+  let stray: string[] = [];
+
+  /** A run of text at the top level is a paragraph, as the core stores one. */
+  const flush = (): void => {
+    const text = stray.join("").trim();
+    stray = [];
+    if (text) pieces.push(`<p>${escapeText(text)}</p>`);
+  };
+
+  source.childNodes.forEach((node) => {
+    if (node.nodeType === node.TEXT_NODE) {
+      stray.push(node.nodeValue ?? "");
+      return;
+    }
+    if (node.nodeType !== node.ELEMENT_NODE) return; // comments never survive the sanitizer
+    flush();
+    pieces.push((node as HTMLElement).outerHTML);
+  });
+  flush();
+  return pieces.join("\n");
+}
+
+/** Text as the serializer writes it, so an entity is escaped exactly once. */
+function escapeText(text: string): string {
+  const holder = scratch();
+  holder.appendChild(document.createTextNode(text));
+  return holder.innerHTML;
+}
+
 /** The readable text of a fragment, one line per block. */
 export function textOf(fragment: string): string {
   const container = scratch();
