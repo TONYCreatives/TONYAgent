@@ -169,6 +169,41 @@ def test_a_void_tag_between_two_blocks_keeps_both_blocks(project):
     assert cleaned == "<p>a</p>\n<h2>t</h2>"
 
 
+@pytest.mark.parametrize("tag", VOID_DROP_TAGS)
+def test_a_void_tag_inside_a_paragraph_is_a_word_boundary(project, tag):
+    """A dropped leaf still separates the words on either side of it.
+
+    Found in cross-verification: the void branch returned without `_space()`, so
+    `<p>a<input>b</p>` came out as `<p>ab</p>` -- two words joined by an element
+    the reader never sees. The `<div>` unwrap one branch below has always
+    inserted the boundary for exactly this reason.
+    """
+    assert store.sanitize(f"<p>a<{tag}>b</p>") == "<p>a b</p>"
+
+
+def test_a_self_closed_void_tag_is_a_word_boundary_too(project):
+    """`<embed/>` takes the `handle_startendtag` path and must not double-space."""
+    assert store.sanitize("<p>a<embed/>b</p>") == "<p>a b</p>"
+    assert store.sanitize("<p>a<input />b</p>") == "<p>a b</p>"
+
+
+def test_a_void_tag_between_blocks_does_not_add_a_stray_space(project):
+    """The boundary is for words, not for blocks.
+
+    Between two blocks the space lands in stray text, which `_normalise` drops
+    and `_BlockReader` never turns into a paragraph -- but only if the boundary is
+    a space at all, so the case is pinned rather than assumed.
+    """
+    assert store.sanitize("<p>a</p><input><p>b</p>") == "<p>a</p>\n<p>b</p>"
+    assert store.sanitize("<p>a</p><embed><p>b</p>") == "<p>a</p>\n<p>b</p>"
+
+
+def test_br_and_hr_keep_their_shape(project):
+    """`br` and `hr` are void tags that are *not* dropped: nothing to insert."""
+    assert store.sanitize("<p>a<br>b</p>") == "<p>a<br>b</p>"
+    assert store.sanitize("<p>a</p><hr>") == "<p>a</p>\n<hr>"
+
+
 @pytest.mark.parametrize("tag", ("embed", "input"))
 def test_a_self_closed_void_tag_is_dropped_alone(project, tag):
     """`<embed/>` takes the `handle_startendtag` path and lands on the same rule."""

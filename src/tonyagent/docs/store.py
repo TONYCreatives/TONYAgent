@@ -416,6 +416,13 @@ class _Sanitizer(HTMLParser):
             # would wait for an end tag that HTML never sends, and everything
             # after the element would go with it -- see `VOID_DROP_TAGS`.
             if lowered in VOID_DROP_TAGS:
+                # ...but it is still a *boundary*. An element the reader never
+                # sees still separates the words on either side of it, so
+                # `<p>a<input>b</p>` is "a b" and not "ab" -- the same reason the
+                # `<div>` unwrap below inserts a space. Inside a block that space
+                # stays; between two blocks it lands in stray text, which
+                # `_normalise` drops, so `<p>a</p><input><p>b</p>` gains nothing.
+                self._space()
                 return
             self._drop_depth = 1
             self._drop_tag = lowered
