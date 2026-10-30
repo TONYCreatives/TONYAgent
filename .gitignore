@@ -99,3 +99,9 @@ app/src-tauri/icons/ios/
 # An assistant's own working notes for this checkout: session memory and daily
 # logs. Not part of the project, and not something a clone should inherit.
 /.workbuddy-ai/
+
+# The mailbox two agent sessions use while they work this checkout in parallel
+# (`.agents/CHANNEL.md`). Kept out of git so a stray `git add` in either session
+# cannot commit a conversation, and so neither pass has to own a shared file
+# while the other is committing.
+/.agents/
