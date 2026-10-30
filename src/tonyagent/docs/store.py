@@ -338,6 +338,16 @@ class Doc:
         return split_blocks(self.html)
 
     def to_dict(self) -> dict:
+        """The document's **head**: everything a page needs, and no history.
+
+        The revisions used to travel here -- every superseded version with its
+        full html -- on every read *and every save*. A 25 KB document with a full
+        ring made each autosave reply about 42 times the size of the document,
+        which is a pipe that gets slower the more you write. The ring now lives
+        behind `docs.history`, and what the window needs on the typing path is
+        two facts: how many versions there are, and who wrote the last one.
+        """
+        latest = self.revisions[0] if self.revisions else None
         return {
             "path": self.path,
             "title": self.title,
@@ -346,7 +356,18 @@ class Doc:
             "chars": len(self.html),
             "words": len(self.text.split()),
             "updated_at": self.updated_at,
-            "revisions": [revision.to_dict() for revision in self.revisions],
+            "history_count": len(self.revisions),
+            # No html: the window reads the newest revision's `source` to say who
+            # last wrote the page ("the assistant edited this document"), and a
+            # preview is a thing the history call can carry when it is asked for.
+            "latest_revision": None
+            if latest is None
+            else {
+                "id": latest.id,
+                "at": latest.at,
+                "source": latest.source,
+                "title": latest.title,
+            },
         }
 
 
@@ -846,6 +867,23 @@ def _record(path: str, fragment: str, source: str) -> Revision:
     _trim_document(path, ring)
     _trim_total()
     return revision
+
+
+def history(path: str) -> dict:
+    """Every superseded version of one document, newest first, html included.
+
+    The other half of the head/history split: a page is read on the typing path
+    and the past is read when someone asks for it (the Undo preview, a future
+    history panel). Newest first and oldest last, which is the order the old
+    inline `revisions` array used.
+    """
+    target = _confine(path)
+    if target.suffix.lower() != EXTENSION:
+        raise DocError(f"Not a document: {path}")
+    if not target.exists():
+        raise DocError(f"No document at {path}")
+    name = relative(target)
+    return {"path": name, "revisions": [revision.to_dict() for revision in revisions_for(name)]}
 
 
 # --- reading and writing -----------------------------------------------------

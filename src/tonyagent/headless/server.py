@@ -425,6 +425,7 @@ class StdioServer:
             # the same files is the `doc_*` tools.
             "docs.list": self._h_docs_list,
             "docs.read": self._h_docs_read,
+            "docs.history": self._h_docs_history,
             "docs.create": self._h_docs_create,
             "docs.save": self._h_docs_save,
             "docs.delete": self._h_docs_delete,
@@ -1680,7 +1681,13 @@ class StdioServer:
             return {"docs": []}
 
     def _h_docs_read(self, params: dict) -> Any:
-        """One document, its blocks and its revisions."""
+        """One document: its head, and how much history stands behind it.
+
+        The revisions are not in this reply. A page is read on the typing path
+        (every autosave), and shipping the whole ring with it made the reply grow
+        with the past rather than with the page; `docs.history` is the call that
+        asks for the past, when something is going to show it.
+        """
         from tonyagent.docs import store
 
         path = params.get("path", "")
@@ -1688,6 +1695,23 @@ class StdioServer:
             raise RpcError("missing path")
         try:
             return store.read_doc(path).to_dict()
+        except (ValueError, store.DocError) as exc:
+            raise RpcError(str(exc)) from None
+
+    def _h_docs_history(self, params: dict) -> Any:
+        """Every superseded version of one document, newest first.
+
+        The other half of the head/history split. Revisions carry their html
+        because the window's Undo offers a preview of what it would bring back,
+        and because a history panel has nothing to show without it.
+        """
+        from tonyagent.docs import store
+
+        path = params.get("path", "")
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError("missing path")
+        try:
+            return store.history(path)
         except (ValueError, store.DocError) as exc:
             raise RpcError(str(exc)) from None
 

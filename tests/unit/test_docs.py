@@ -696,6 +696,7 @@ def test_the_document_methods_answer_through_the_stdio_server(project):
                     "method": "docs.save",
                     "params": {"path": path, "html": "<h1>RPC</h1><p>written by hand</p>"},
                 },
+                {"id": 8, "method": "docs.history", "params": {"path": path}},
                 {"id": 5, "method": "docs.undo", "params": {"path": path}},
                 {"id": 6, "method": "docs.delete", "params": {"path": path}},
                 {"id": 7, "method": "docs.list", "params": {}},
@@ -705,10 +706,81 @@ def test_the_document_methods_answer_through_the_stdio_server(project):
     assert [row["path"] for row in replies[2]["docs"]] == [path]
     assert replies[3]["title"] == "RPC"
     assert "written by hand" in replies[4]["html"]
-    assert replies[4]["revisions"][0]["source"] == "user"
+    assert replies[4]["latest_revision"]["source"] == "user"
+    assert replies[4]["history_count"] == 1
+    # The history is its own read, and it is the only reply that carries html
+    # for a superseded version.
+    assert replies[8]["path"] == path
+    assert replies[8]["revisions"][0]["source"] == "user"
+    assert "<h1>RPC</h1>" in replies[8]["revisions"][0]["html"]
     assert replies[5]["html"] == "<h1>RPC</h1>"
+    assert replies[5]["latest_revision"]["source"] == "restore"
     assert replies[6]["deleted"] == path
     assert replies[7]["docs"] == []
+
+
+def test_the_save_reply_is_the_head_and_grows_with_the_page_not_the_history(project):
+    """The wire contract, measured: a full ring must not ride on every save.
+
+    The reply used to carry every superseded version with its html. A 25 KB
+    document with forty versions answered each autosave with a megabyte, so the
+    editor got slower the longer somebody wrote. The head is the page plus two
+    facts, and its size is a property of the document rather than of its past.
+    """
+    body = "<p>" + ("word " * 40) + "</p>"
+    doc = store.create_doc("Cost", "\n".join([body] * 120))
+    for index in range(store.HISTORY_DEPTH + 2):
+        store.save_doc(doc.path, doc.html + f"<p>edit {index}</p>")
+
+    reply = store.read_doc(doc.path).to_dict()
+    assert "revisions" not in reply, "the head still carries the ring"
+    assert reply["history_count"] == store.HISTORY_DEPTH
+    assert reply["latest_revision"]["source"] == "user"
+    assert set(reply) == {
+        "path",
+        "title",
+        "html",
+        "text",
+        "chars",
+        "words",
+        "updated_at",
+        "history_count",
+        "latest_revision",
+    }
+    assert set(reply["latest_revision"]) == {"id", "at", "source", "title"}
+
+    encoded = len(json.dumps(reply).encode("utf-8"))
+    document = len(reply["html"].encode("utf-8"))
+    print(f"reply {encoded} bytes for a {document}-byte document "
+          f"({encoded / document:.2f}x); was {store.HISTORY_DEPTH} revisions inline")
+    # Under twice the document: the old shape was 42x at the same size.
+    assert encoded < document * 2 + 2048
+
+
+def test_the_history_read_returns_every_version_with_its_html(project):
+    """`docs.history` is where the ring lives now, newest first."""
+    doc = store.create_doc("Notes", "<p>one</p>")
+    store.save_doc(doc.path, "<p>two</p>", source="agent")
+    history = replies_of(
+        drive([{"id": 1, "method": "docs.history", "params": {"path": doc.path}}])
+    )[1]
+    assert history["path"] == doc.path
+    assert len(history["revisions"]) == 1
+    assert history["revisions"][0]["source"] == "agent"
+    assert "<p>one</p>" in history["revisions"][0]["html"]
+    # A document with nothing superseded answers with an empty list, not an error.
+    fresh = store.create_doc("Fresh")
+    empty = replies_of(
+        drive([{"id": 2, "method": "docs.history", "params": {"path": fresh.path}}])
+    )[2]
+    assert empty == {"path": fresh.path, "revisions": []}
+
+
+def test_the_history_method_refuses_an_unknown_document(project):
+    errors = errors_of(
+        drive([{"id": 1, "method": "docs.history", "params": {"path": "docs/nope.html"}}])
+    )
+    assert "docs/nope.html" in errors[1]
 
 
 def test_a_document_method_refuses_an_unknown_path_with_a_sentence(project):
