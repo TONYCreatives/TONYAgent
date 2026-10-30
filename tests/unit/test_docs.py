@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -579,6 +580,41 @@ def test_the_tools_and_the_window_see_the_same_documents(project):
     assert "from the editor" in str(result.output)
     listed = store.list_docs()
     assert [row.path for row in listed] == [created["path"]]
+
+
+async def test_reading_a_document_shows_the_markup_a_rewrite_has_to_keep(project):
+    """The block number is the handle; the markup is what it points at.
+
+    A model shown only the words rewrites the block as words, and the emphasis
+    and the link inside it are gone by an edit that looks right in the reply.
+    """
+    doc = store.create_doc(
+        "Format",
+        "<p>Ship <strong>it</strong> to <a href='https://example.com'>the page</a>.</p>",
+    )
+    result = await call_tool("doc_read", path=doc.path)
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    output = str(result.output)
+    assert "[0] h1: <h1>Format</h1>" in output
+    assert (
+        '[1] p: <p>Ship <strong>it</strong> to <a href="https://example.com">the page</a>.</p>'
+        in output
+    )
+    # One line per block, index and tag first, so the numbering still reads as
+    # the list of handles it is.
+    for line in output.splitlines()[1:]:
+        assert re.match(r"^\[\d+\] [a-z0-9]+: <", line), line
+
+
+async def test_a_block_rewrite_keeps_the_marks_it_was_shown(project):
+    """End to end: read the markup, replace the block with it, lose nothing."""
+    doc = store.create_doc("Keep", "<p>Ship <strong>it</strong> now.</p>")
+    read = await call_tool("doc_read", path=doc.path)
+    block = [line for line in str(read.output).splitlines() if line.startswith("[1] ")][0]
+    markup = block.split(": ", 1)[1].replace("now.", "today.")
+    result = await call_tool("doc_replace_block", path=doc.path, index=1, html=markup)
+    assert result.status is ToolResultStatus.SUCCESS, result.error
+    assert store.read_doc(doc.path).html.endswith("<p>Ship <strong>it</strong> today.</p>")
 
 
 async def test_a_document_edit_announces_itself_on_the_session_bus(project):

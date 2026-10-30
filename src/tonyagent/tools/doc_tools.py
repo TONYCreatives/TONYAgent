@@ -141,19 +141,27 @@ class DocListTool(Tool):
 
 @register_tool
 class DocReadTool(Tool):
-    """Read one document as numbered blocks.
+    """Read one document as numbered blocks, each with its markup.
 
     The numbering is what the block-editing tools take, so the reply is the
     document *and* its handles: `[3] p` is the fourth block, and that index is
     what `doc_replace_block` wants.
+
+    **The markup travels with the number.** Reading a block as plain text and
+    then replacing it is an edit that deletes every mark inside it -- the
+    `<strong>` the user typed, the `<a>` that made a sentence a reference --
+    because the model never saw them and cannot preserve what it does not know
+    is there. The text is still legible inside the markup, so nothing is lost by
+    showing the block as it is written.
     """
 
     name = "doc_read"
     description = (
         "Read one document from the Docs workspace. The reply numbers every "
-        "top-level block (headings, paragraphs, lists, quotes, code) -- the "
-        "numbers are what doc_replace_block, doc_insert and doc_remove_block "
-        "take. Read this before editing a document you have not read."
+        "top-level block and shows each block's markup as well as its words -- "
+        "the numbers are what doc_replace_block, doc_insert and doc_remove_block "
+        "take, and the markup is what the replacement has to preserve. Read this "
+        "before editing a document you have not read."
     )
     category = ToolCategory.FILE
     parameters = {
@@ -178,8 +186,12 @@ class DocReadTool(Tool):
         blocks = store.split_blocks(doc.html)
         lines = [f"{doc.path} -- {doc.title or 'untitled'} ({len(blocks)} blocks)"]
         for block in blocks:
-            text = block.text.replace("\n", " ")
-            lines.append(f"[{block.index}] {block.tag}: {text}")
+            # The **markup**, not just the text. A model that is shown only the
+            # words rewrites a paragraph as plain words, so every `<strong>`,
+            # `<em>` and `<a>` inside the block it was asked to "fix" is deleted
+            # by an edit that looks correct in the reply. The block number is the
+            # handle; the markup is what the handle points at.
+            lines.append(f"[{block.index}] {block.tag}: {block.html}")
         return ToolResult(
             status=ToolResultStatus.SUCCESS,
             output="\n".join(lines),
