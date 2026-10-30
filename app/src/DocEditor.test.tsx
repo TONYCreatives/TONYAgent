@@ -37,7 +37,7 @@ function docReply(over: Partial<DocReply> = {}): DocReply {
     path: "docs/plan.html",
     title: "Plan",
     html: "<h1>Plan</h1><p>Ship it.</p>",
-    text: "Plan\nShip it.",
+    // No `text`: the core stopped sending it, and `chars` is UTF-8 bytes.
     chars: 30,
     words: 4,
     updated_at: 1,
@@ -467,6 +467,41 @@ describe("the document list", () => {
     assert.equal(one(container, ".doclist")!.getAttribute("data-state"), "closed");
     assert.equal(one(container, ".doclist")!.getAttribute("aria-hidden"), "true");
     await wait(1);
+  });
+
+  test("a head reply with text and one without it render the same page and row", async () => {
+    // The core stopped sending `text`: it was the document's plain text beside
+    // its markup, a second copy of the same document on the typing path, and the
+    // window derives what it needs instead (`textOf`). So these two heads must be
+    // indistinguishable on screen -- including when the legacy string disagrees
+    // with the html, which is the case that catches a reader someone adds later:
+    // a page that trusted it would print a word count for text nobody wrote.
+    const withoutText = docReply();
+    const legacy = docReply({
+      text: "Plan\nShip it.\nand a paragraph the html does not have",
+    });
+
+    const bare = await render(editor({ doc: withoutText }));
+    const withText = await render(editor({ doc: legacy }));
+
+    assert.equal(one(withText, ".doc-surface")!.innerHTML, one(bare, ".doc-surface")!.innerHTML);
+    assert.equal(one(withText, ".doc-head")!.innerHTML, one(bare, ".doc-head")!.innerHTML);
+    // The count is the html's, not the legacy string's: three words either way.
+    assert.match(one(withText, ".doc-head-words")!.textContent ?? "", /3 words/);
+
+    // The row is built from the head's own fields, none of which is `text`, so a
+    // row derived from either reply is the same row.
+    const summary = (reply: DocReply): DocSummary => ({
+      path: reply.path,
+      title: reply.title,
+      chars: reply.chars,
+      words: reply.words,
+      updated_at: reply.updated_at,
+    });
+    const fromBare = await render(list({ docs: [summary(withoutText)] }));
+    const fromLegacy = await render(list({ docs: [summary(legacy)] }));
+    assert.equal(one(fromLegacy, ".docrow")!.innerHTML, one(fromBare, ".docrow")!.innerHTML);
+    assert.match(one(fromLegacy, ".docrow-meta")!.textContent ?? "", /4 words/);
   });
 });
 

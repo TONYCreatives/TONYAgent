@@ -174,8 +174,7 @@ describe("who wrote last, in either reply shape", () => {
     path: "docs/plan.html",
     title: "Plan",
     html: "<p>x</p>",
-    text: "x",
-    chars: 1,
+    chars: 8,
     words: 1,
     updated_at: 1,
   };

@@ -165,18 +165,34 @@ const SAFE_SCHEMES: ReadonlySet<string> = new Set(["", "http", "https", "mailto"
  * halves of the change. Read "who wrote last" through `lastWriter` rather than
  * off either field, so the two spellings cannot be remembered differently in two
  * places.
+ *
+ * **`text` is gone, and was never needed here.** The reply used to carry the
+ * document's plain text as well as its markup -- the same document twice on the
+ * typing path, since the text is a function of the html. The window derives it
+ * where it wants it (`textOf`), so the field is optional only for a core that
+ * still sends it, and nothing in `app/` reads it. Do not add a reader: a window
+ * that trusted this string would show one document while the surface showed
+ * another.
+ *
+ * **`chars` is UTF-8 bytes**, not codepoints: it is the number the core's
+ * `MAX_DOC_BYTES` ceiling is counted in, so it answers "how close is this page
+ * to being refused". `words` is the core's own count (`text_of` + split), and it
+ * is what the list row shows; the open page's header counts from the markup it
+ * has on screen instead, because that is the copy being edited.
  */
 export interface DocReply {
   path: string;
   title: string;
   html: string;
-  text: string;
+  /** Legacy: the core stopped sending it. Derive with `textOf(html)` instead. */
+  text?: string;
+  /** UTF-8 bytes, the unit `MAX_DOC_BYTES` is measured in. */
   chars: number;
   words: number;
   updated_at: number;
   /** The whole ring, on a core that still sends it. */
   revisions?: DocRevision[];
-  /** How many superseded versions exist. Absent on a core that predates the split. */
+  /** How many superseded versions are retained. Absent on a core before the split. */
   history_count?: number;
   /** The newest superseded version, without its `html`. `null` when there is none. */
   latest_revision?: DocRevisionHead | null;
@@ -217,7 +233,9 @@ export function lastWriter(doc: DocReply | null): DocRevisionHead | null {
 export interface DocSummary {
   path: string;
   title: string;
+  /** UTF-8 bytes, as in `DocReply.chars` -- the unit the size cap counts. */
   chars: number;
+  /** The core's own word count, which is what the row prints. */
   words: number;
   updated_at: number;
 }
