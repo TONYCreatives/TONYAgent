@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Optional, Callable
+from typing import Optional, Callable, Iterator
 from threading import Lock
 
 from loguru import logger
@@ -20,6 +22,13 @@ class FolderManager:
         self._lock_reason: str = ""
         self._lock_callbacks: list[Callable[[bool, str], None]] = []
         self._lock = Lock()
+        #: The project the running turn belongs to, when it is not the folder
+        #: the process was started on. Set only by `using`, and read first by
+        #: `current_folder` -- see there for why one window can hold several
+        #: projects with this single object.
+        self._active: ContextVar[Optional[Path]] = ContextVar(
+            "tonyagent_active_project", default=None
+        )
 
         restored = self._restored_folder()
         if restored:
@@ -68,8 +77,49 @@ class FolderManager:
 
     @property
     def current_folder(self) -> Optional[Path]:
-        """Get the current folder."""
+        """The folder paths resolve against: the turn's project, else the last one.
+
+        **The process still has one base folder, and a turn may run in
+        another.** `set_folder` is what the user chose -- the folder the window
+        was last pointed at, and what a fresh launch restores. `using` is what a
+        *turn* is working in, published by `AgentSession._run_turn` from the
+        conversation's own project. Every tool reads this property per call
+        (see `tools.workspace`), so the answer follows the turn rather than
+        whichever chat was opened last -- which is what lets two conversations
+        in two projects be open in one window without their tools crossing.
+        """
+        return self._active.get() or self._current_folder
+
+    @property
+    def base_folder(self) -> Optional[Path]:
+        """The process's own folder, ignoring any turn's project."""
         return self._current_folder
+
+    @contextlib.contextmanager
+    def using(self, path: str | Path | None) -> Iterator[None]:
+        """Resolve project paths against `path` for the duration of the block.
+
+        A `ContextVar` rather than an attribute, for the reason `tools.context`
+        gives: tool calls in one batch run as concurrent tasks, a child
+        session's turn nests inside its parent's, and an attribute would show
+        the last writer to every one of them. A context set here is inherited by
+        every task created inside the block and by nothing outside it, so a
+        turn that is still running keeps its project after the window switches
+        to another conversation.
+
+        An empty `path` is a no-op rather than a clear: a subagent is built
+        with no project of its own and must keep its parent's while its turn
+        runs. Restored in a `finally`, so a cancelled turn cannot leave the
+        next request in this task resolving against its project.
+        """
+        if not path:
+            yield
+            return
+        token = self._active.set(Path(path).resolve())
+        try:
+            yield
+        finally:
+            self._active.reset(token)
 
     @property
     def is_locked(self) -> bool:

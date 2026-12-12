@@ -354,21 +354,23 @@ class StdioServer:
         # Released before the next session is wired, so repeated switches do
         # not accumulate subscribers. See ``_attach_session``.
         self._unsubscribe: Callable[[], None] | None = None
+        # The project the window is working in. Seeded from the conversation
+        # that is about to be restored -- its own row is the truth about the
+        # folder it belongs to -- and from the last chosen folder when there is
+        # no conversation, or one saved before projects existed. Set before the
+        # load because `_load_into_session` attaches the session and the
+        # session is told its project then; this used to be read from
+        # `folder_manager` *after* the restore, so a reopened chat could report
+        # a folder it was not saved in, and its next turn would re-file it
+        # there for good.
+        self.project: str = ""
         if conversation_id:
             self._load_into_session(conversation_id)
-        # The project folder the sandbox is attached to, echoed back by `state`
-        # so a window that reloads knows what it is working on.
-        #
-        # Read from `folder_manager` rather than left empty, because that is the
-        # folder the file tools are already resolving against. `folder_manager`
-        # restores the last choice from settings at import, so a window launched
-        # with a project open had a working folder and no record of it: `state`
-        # reported none, "New chat" asked for a folder the user had already
-        # chosen, and a chat created after a restart was filed under nothing.
-        # Same disagreement as the one `_bind_project` fixes, one level up.
-        from tonyagent.folder import folder_manager as _folder_manager
+        if not self.project:
+            from tonyagent.folder import folder_manager as _folder_manager
 
-        self.project: str = str(_folder_manager.current_folder or "")
+            self.project = str(_folder_manager.current_folder or "")
+        self.session.project = self.project
         # Async handlers awaiting a reply, keyed by request id.
         self._pending: dict[Any, Any] = {}
         self._handlers: dict[str, Callable[[dict], Any]] = {
@@ -472,6 +474,11 @@ class StdioServer:
 
         subagent_registry.restart()
         self.session = session
+        # Every path that replaces the session -- switch, new chat, startup
+        # restore -- comes through here, so this is the one place the session
+        # learns which project its turn belongs to. It publishes it around
+        # `_run_turn`, and every tool follows.
+        session.project = self.project
         if not hasattr(session, "last_disconnected_provider"):
             # Sessions built before the chat-only half of tracks landed have
             # nowhere to record a dropped provider. Defaulted here rather
@@ -571,17 +578,23 @@ class StdioServer:
 
         from tonyagent.folder import folder_manager
 
-        current = folder_manager.current_folder
-        if current is not None and str(current) == project:
-            self.project = project
-            return
-        if folder_manager.set_folder(Path(project)):
-            self.project = project
-            return
-        logger.warning(
-            f"Could not open project folder {project}; keeping {current}. "
-            "Its tools will not resolve against the conversation's project."
-        )
+        try:
+            current = folder_manager.current_folder
+            if current is not None and str(current) == project:
+                self.project = project
+                return
+            if folder_manager.set_folder(Path(project)):
+                self.project = project
+                return
+            logger.warning(
+                f"Could not open project folder {project}; keeping {current}. "
+                "Its tools will not resolve against the conversation's project."
+            )
+        finally:
+            # Whatever happened, the session works in the project the server
+            # reports -- a failed bind keeps the old folder, and the session
+            # must keep it too rather than its own stale copy.
+            self.session.project = self.project
 
     def _persist(self) -> None:
         """Write the current transcript to disk.
@@ -665,6 +678,12 @@ class StdioServer:
         # overwritten by that and the plan would silently not come back.
         session.set_state(SessionState.from_dict(conversation.state))
         self.conversation_id = conversation_id
+        # The conversation's own project, adopted before the session is
+        # attached so the session and the server agree from the first request.
+        # Empty for a chat saved before projects existed: the folder already in
+        # hand stays, which is the old behaviour for old rows.
+        if conversation.project:
+            self.project = conversation.project
         self._attach_session(session)
         self._sync_provider_session()
 
@@ -2163,20 +2182,43 @@ class StdioServer:
         if handler is None:
             self._reply_error(req_id, f"Unknown method: {method}", "unknown_method")
             return
+        from tonyagent.folder import folder_manager
+
         try:
-            result = handler(params)
-            if inspect.isawaitable(result):
-                # Sandbox handlers are async. The reply is sent when the
-                # coroutine finishes, so ordering stays correct even though
-                # other requests may be handled meanwhile.
-                self._pending[req_id] = result
-                return
+            # The window's project for this request. Turns publish their own
+            # conversation's project for as long as they run (see
+            # `AgentSession._run_turn`), so this is for the handlers that are
+            # not turns -- files, docs, search -- and it is why they resolve
+            # against the chat on screen rather than the last folder opened.
+            with folder_manager.using(self.project):
+                result = handler(params)
+                if inspect.isawaitable(result):
+                    # Sandbox handlers are async. The reply is sent when the
+                    # coroutine finishes, so ordering stays correct even though
+                    # other requests may be handled meanwhile. The context is
+                    # re-entered around the await -- see `_in_project`.
+                    self._pending[req_id] = self._in_project(result)
+                    return
             self._reply(req_id, result)
         except RpcError as exc:
             self._reply_error(req_id, str(exc), "rejected")
         except Exception as exc:  # noqa: BLE001
             logger.exception(f"Handler {method} failed")
             self._reply_error(req_id, str(exc), "internal")
+
+    async def _in_project(self, awaitable: Any) -> Any:
+        """Await an async handler inside this window's project context.
+
+        A `with` in `_dispatch` cannot cover it: the coroutine is awaited later,
+        in `_drain_pending`, after dispatch has returned and the context was
+        unwound. Wrapping it puts the context back for the whole await, so a
+        sandbox started from the settings page mounts the folder the window is
+        showing.
+        """
+        from tonyagent.folder import folder_manager
+
+        with folder_manager.using(self.project):
+            return await awaitable
 
     async def _drain_pending(self) -> None:
         """Await every in-flight async handler, replying as each completes."""

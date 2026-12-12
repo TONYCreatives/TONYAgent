@@ -128,6 +128,13 @@ class AgentSession:
         #: base_url, ...). Stored so `state` can report it back to a window
         #: that reloaded, and so the settings panel reopens pre-filled.
         self.base_url: str = ""
+        #: The project folder this conversation works in, from the conversation
+        #: row or the folder picker. Published around the turn (`_run_turn`), so
+        #: every tool the turn runs resolves its paths here rather than against
+        #: whatever chat the window opened last. Empty for a session that was
+        #: never bound -- the CLI, a child agent -- which keeps the process
+        #: folder, the old single-project behaviour.
+        self.project: str = ""
         #: How hard to ask the model to think. "" means "whatever the model
         #: defaults to", which is also what a model with no effort dial gets.
         self.reasoning_effort: str = ""
@@ -824,7 +831,15 @@ class AgentSession:
         # the `user_io` leak warned about, and two sessions can be running at
         # once here (a parent and its child) in a way they never could before
         # this phase.
-        with use_context(session=self):
+        #
+        # The project is published beside it, from the conversation's own
+        # folder. Everything that resolves a path -- file and search tools,
+        # shell, docs, the file viewer -- reads `folder_manager.current_folder`
+        # per call, so this one line is what makes two conversations in two
+        # projects resolve correctly even while both are open. A child inherits
+        # it and has no project of its own, so `using("")` leaves the parent's
+        # in place.
+        with use_context(session=self), folder_manager.using(self.project):
             await self._run_turn_body(turn_id)
 
     async def _run_turn_body(self, turn_id: str) -> None:
