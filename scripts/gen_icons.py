@@ -19,10 +19,10 @@ And previews, into design-preview/logos/:
     pet-icon-1024.png, pet-icon-sheet.png  (the mark at 16/32/64/256)
 And the logo, into logo/:
     tonyagent-logo.ico (16/24/32/48/64/256) -- the same mark on black with no
-    tile, which is what the desktop shortcut shows. `logo/tonyagent-logo.png`
-    is not written here: it is `logo/tonyagent-logo.svg` rendered flat, two
-    colours and no antialiasing, because a 2048 master has no small size to
-    survive. This one is supersampled like the app icon, because 16px does.
+    tile, which is what the desktop shortcut shows -- and tonyagent-logo.png,
+    the 2048 master the README shows. The ground is a rounded square, so both
+    are supersampled like the app icon: the corners have to antialias, and at
+    16px so does everything else.
 """
 
 from pathlib import Path
@@ -96,14 +96,21 @@ def build_logo(size: int) -> Image.Image:
     is a square that has to hold its own beside other squares; a logo sits on
     whatever the page already is, and on the shortcut that is black.
 
-    The eyes are filled with the ground rather than a surface tone, so on black
-    they read as holes cut through the crossbar. Supersampled like `build`,
-    because this one is rasterised for shortcut sizes where an eye is under a
-    pixel across.
+    The ground is a rounded square at `TILE_RX`, the icon tile's own radius, so
+    the logo and the icon share one silhouette; the corners are transparent and
+    show the page through. The eyes are filled with the black ground rather than
+    a surface tone, so on black they read as holes cut through the crossbar.
+    Supersampled like `build`, because this one is rasterised for shortcut sizes
+    where an eye is under a pixel across.
     """
     n = CANVAS * SS
     ground = (0, 0, 0, 255)
-    im = Image.new("RGBA", (n, n), ground)
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, n - 1, n - 1], radius=round(TILE_RX * SS), fill=255
+    )
+    im.paste(Image.new("RGBA", (n, n), ground), (0, 0), mask)
     draw = ImageDraw.Draw(im)
     scale = n / CANVAS
     for x, y, w, h in BODY:
@@ -172,6 +179,8 @@ def main() -> None:
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)],
     )
     print("wrote logo/tonyagent-logo.ico")
+    build_logo(2048).save(LOGO / "tonyagent-logo.png")
+    print("wrote logo/tonyagent-logo.png (2048x2048)")
 
 
 if __name__ == "__main__":

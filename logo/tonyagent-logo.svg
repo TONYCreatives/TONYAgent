@@ -14,6 +14,10 @@
         the eyes read as holes cut through the crossbar instead of as dark dots
         on a coloured field.
 
+    The ground is a rounded square, not a stiff one: `rx` 228 is the icon
+    tile's own radius, so the logo and the icon share one silhouette and the
+    corners show the page through.
+
     The numbers are the artwork's own, unchanged:
       crossbar  x 162..862 (700 wide), y 168..344 (176 tall)
       stem      x 410..614 (204 wide), y 344..856 (512 tall)
@@ -27,7 +31,7 @@
     `AppMark.test.tsx` holds it against `icon.svg`, so the window, the pet, the
     icon and this logo all stay one drawing.
   -->
-  <rect width="1024" height="1024" fill="#000000"/>
+  <rect width="1024" height="1024" rx="228" fill="#000000"/>
   <rect x="162" y="168" width="700" height="176" fill="#ffffff"/>
   <rect x="410" y="344" width="204" height="512" fill="#ffffff"/>
   <circle cx="348" cy="260" r="52" fill="#000000"/>
