@@ -3,16 +3,15 @@
  *
  * It replaced `FirstRun` inside `MessageList`, and it broke that component's
  * one real promise on purpose: the old panel had exactly one focusable control
- * and a test that said so. This panel has suggestions and recent chats because
- * an empty window that offers nothing to press is the dead end the pass was for.
- * What survives is the half of the promise that mattered -- **nothing on the
- * panel is decoration that looks pressable**: every button does one named thing,
- * and none of them sends a message.
+ * and a test that said so. This panel has setup rows and recent chats because
+ * an empty window that offers nothing to press is the dead end the pass was
+ * for. What survives is the half of the promise that mattered -- **nothing on
+ * the panel is decoration that looks pressable**: every button does one named
+ * thing, and none of them sends a message.
  *
- * The four claims worth keeping:
- *  - suggestions *prefill*, never send;
+ * The claims worth keeping:
  *  - the setup card names only what is actually missing;
- *  - a window with no core gets no suggestions, because it cannot send them;
+ *  - a window with no core gets no setup card, because it cannot act on one;
  *  - the folder row is the whole setup when nothing is missing, and the card's
  *    own row when something is -- never both.
  */
@@ -47,14 +46,10 @@ const mount = (over: Partial<React.ComponentProps<typeof Launchpad>> = {}) =>
       conversations={[]}
       activeId=""
       onOpen={() => {}}
-      onPrefill={() => {}}
       onSetup={() => {}}
       {...over}
     />,
   );
-
-const labels = (c: HTMLElement) =>
-  texts(c, ".launch-card-label").map((t) => (t ?? "").trim());
 
 describe("what the panel says it is", () => {
   test("the mark is the app's own, drawn from the shipped path data", async () => {
@@ -99,70 +94,6 @@ describe("what the panel says it is", () => {
       all(container, ".empty-hints > li").map((li) => li.textContent ?? ""),
       ["/ for skills", "@ for threads or files"],
     );
-  });
-});
-
-describe("the four ways to begin", () => {
-  test("with a project, they are about this project", async () => {
-    const container = await mount();
-    assert.deepEqual(labels(container), [
-      "Explain how this project is laid out",
-      "Find the entry point",
-      "Find the tests and what they cover",
-      "Turn an idea into a plan",
-    ]);
-  });
-
-  test("with no project, they promise nothing about files", async () => {
-    const container = await mount({ project: "" });
-    assert.deepEqual(labels(container), [
-      "Explain what you can do",
-      "Turn an idea into a plan",
-      "Draft a technical spec",
-      "Show me a good first project",
-    ]);
-    for (const label of labels(container)) {
-      assert.doesNotMatch(
-        label,
-        /this project|entry point|tests/i,
-        `"${label}" talks about a project the window does not have`,
-      );
-    }
-  });
-
-  test("a press writes the whole sentence into the field, and sends nothing", async () => {
-    // The copy on the card is a short label; the text in the field is the
-    // sentence, because the label has to fit a 240px card and the sentence has
-    // to be editable. `onPrefill` is the *only* channel -- there is no send
-    // prop on this component at all, which is what makes "never sends" true by
-    // construction rather than by a check.
-    const prefilled: string[] = [];
-    const container = await mount({ onPrefill: (text) => prefilled.push(text) });
-    const card = all(container, ".launch-card")[0];
-
-    await click(card);
-
-    assert.deepEqual(prefilled, [
-      "Explain how this project is laid out, starting with the top-level folders.",
-    ]);
-  });
-
-  test("the unfinished sentence stays unfinished", async () => {
-    // A prefill that reads like a complete command is a button that sends by
-    // another name. The plan card ends with a colon and a space so the caret is
-    // waiting for the user's idea.
-    const prefilled: string[] = [];
-    const container = await mount({ onPrefill: (text) => prefilled.push(text) });
-    const plan = all(container, ".launch-card").find((card) =>
-      card.textContent?.includes("Turn an idea into a plan"),
-    )!;
-    await click(plan);
-    assert.equal(prefilled[0], "Turn this idea into a step-by-step plan: ");
-  });
-
-  test("no core, no suggestions: a prefill into a dead field is a promise", async () => {
-    const container = await mount({ connected: false });
-    assert.equal(all(container, ".launch-card").length, 0);
   });
 });
 
@@ -290,7 +221,7 @@ describe("nothing on the panel is a dead control", () => {
     });
 
     const buttons = all(container, "button");
-    assert.ok(buttons.length >= 6, `only ${buttons.length} buttons to check`);
+    assert.ok(buttons.length >= 3, `only ${buttons.length} buttons to check`);
     for (const button of buttons) {
       const name =
         button.getAttribute("aria-label") ??

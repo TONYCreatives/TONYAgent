@@ -3226,7 +3226,6 @@ export function App({
           onChooseFolder={() => void chooseFolder()}
           canChooseFolder={connected && !state.busy}
           onOpen={(id) => void openConversation(id)}
-          onPrefill={prefillComposer}
           // The Keys tab, because that is where a provider and its key are
           // entered, and the page lands there rather than on its first section.
           onSetup={() => openSettings("keys")}

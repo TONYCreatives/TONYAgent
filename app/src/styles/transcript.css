@@ -143,19 +143,26 @@
 /*
  * The empty conversation's frame.
  *
- * A scroller now, and not a centred column. The launchpad can be taller than
- * the panel at the window's 480px minimum -- a setup card, four suggestions and
- * three recent chats are not four short blocks -- and a `justify-content:
- * center` column that overflows clips its own top, which is where the mark and
- * the wordmark are. The centring is `margin: auto` on `.empty-inner` instead:
- * it centres when there is room and collapses to nothing when there is not.
+ * A scroller, and the first half of the centred block. The launchpad can be
+ * taller than the panel at the window's 480px minimum -- a setup card, recent
+ * chats and two hints are not four short blocks -- so `.empty` has to be able
+ * to shrink and scroll rather than push the field off the bottom. `flex: 0 1
+ * auto` with `margin-top: auto` is that: the block takes its content height,
+ * the auto margin takes half of whatever is left, and when nothing is left the
+ * scroller gives way (min-height 0) instead of the field.
+ *
+ * Not `flex: 1`, which is what it was while the launchpad was the whole page and
+ * the field was pinned below it. The pair is centred now -- see `.empty ~
+ * .composer` -- so the empty state is one block in the middle of the column
+ * rather than a page with a footer.
  *
  * The horizontal inset is `--column-edge`, the composer's, so the launchpad's
  * cards and the field below them share one edge. It used to be 28px, which was
  * neither the composer's edge nor the transcript's line.
  */
 .empty {
-  flex: 1;
+  flex: 0 1 auto;
+  margin-top: auto;
   min-height: 0;
   display: flex;
   overflow-y: auto;
@@ -172,6 +179,21 @@
    */
   background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+/*
+ * The field joins the launchpad in the middle of an empty conversation.
+ *
+ * The general sibling combinator rather than `+`: the error banner and the
+ * approval card can sit between the two, and the field is still the last child
+ * of the column. Once the first message is sent the launchpad unmounts, this
+ * rule stops matching, and the field goes back to the bottom where a transcript
+ * wants it. `flex-shrink: 0` because the field keeps its height while `.empty`
+ * is the one that scrolls.
+ */
+.empty ~ .composer {
+  flex-shrink: 0;
+  margin-bottom: auto;
 }
 
 /*

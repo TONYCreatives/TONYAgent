@@ -1,20 +1,20 @@
 /* --- the launchpad: the empty conversation --------------------------------- */
 /*
  * The first screen of a chat, and the one surface in the window that is a
- * *page* rather than a column: a mark, a setup card, four suggestions, the last
- * few chats and two keys, centred in the reading column.
+ * *page* rather than a column: a mark, a setup card, the last few chats and two
+ * keys, centred in the reading column.
  *
  * **It scrolls, and the centring is `margin: auto`.** `.empty` used to be a
  * centred flex column with no scroller, which was right while it was four short
- * blocks and wrong the moment it could hold a setup card and a suggestion grid:
- * at the window's 480px minimum the content is taller than the panel, and
- * `justify-content: center` on an overflowing column clips the top -- the mark
- * and the title would be the first things lost. An auto margin on the inner
- * block centres when there is room and collapses to 0 when there is not, which
- * is the one arrangement that behaves in both cases.
+ * blocks and wrong the moment it could hold a setup card: at the window's 480px
+ * minimum the content is taller than the panel, and `justify-content: center`
+ * on an overflowing column clips the top -- the mark and the title would be the
+ * first things lost. An auto margin on the inner block centres when there is
+ * room and collapses to 0 when there is not, which is the one arrangement that
+ * behaves in both cases.
  *
  * Its width is the reading column's: `--measure` capped and `--column-edge`
- * inset, so a suggestion card's left edge lands on the composer's border and a
+ * inset, so the setup card's left edge lands on the composer's border and a
  * conversation title above it. The launchpad is part of that column, not a
  * dashboard beside it.
  */
@@ -107,82 +107,8 @@
 }
 
 /*
- * Four ways in, as a grid that decides its own columns.
- *
- * `auto-fit` rather than two columns: the same component is the empty state of
- * the 760px Agent column *and* of the 400px assistant panel, and a second
- * hand-picked breakpoint for the panel would be a window number answering a
- * pane's question. At 240px a card holds a sentence of two lines; below that
- * the grid falls to one column, which is where a card belongs in a narrow pane.
- */
-.launch-suggestions {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 8px;
-}
-
-.launch-suggestions li {
-  min-width: 0;
-}
-
-.launch-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--fg-dim);
-  font: inherit;
-  font-size: var(--text-sm);
-  line-height: 1.35;
-  text-align: left;
-  cursor: pointer;
-  /* Three properties, because the card answers the pointer with all three: the
-     fill steps up, the edge lights, and the words come forward. */
-  transition:
-    background var(--motion-fast) ease,
-    border-color var(--motion-fast) ease,
-    color var(--motion-fast) ease;
-}
-
-.launch-card:hover {
-  background: var(--input);
-  border-color: var(--border);
-  color: var(--fg);
-}
-
-.launch-card-label {
-  min-width: 0;
-}
-
-/* The arrow is the only thing that moves, and it moves toward the field the
-   card fills: two pixels, the rail's own lift, not a slide. */
-.launch-card-arrow {
-  flex: none;
-  color: var(--fg-mute);
-  transition:
-    color var(--motion-fast) ease,
-    transform var(--motion-fast) var(--ease-out);
-}
-
-.launch-card:hover .launch-card-arrow {
-  color: var(--fg);
-  transform: translateX(2px);
-}
-
-/*
  * The last few chats, as rows rather than cards: they are a continuation, not
- * an action the window is proposing, and the suggestions above are already the
- * loudest things on the panel.
+ * an action the window is proposing.
  */
 .launch-recent {
   width: 100%;

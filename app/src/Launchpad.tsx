@@ -1,18 +1,11 @@
 /**
- * The window before the first message: what this is, what is missing, and four
- * ways to begin.
+ * The window before the first message: what this is and what is missing.
  *
  * It replaces the old first-run panel, which was a mark, a slogan, the project
  * folder and two keyboard hints. That panel was honest and it was inert: the
- * only thing on it a user could press was the folder, and the two things a new
- * user most needs -- what to ask, and which setup step is blocking them -- were
- * nowhere on it. This is the same panel with those two answers added.
- *
- * **Every suggestion is a prefill, never a send.** Pressing one writes a
- * sentence into the composer and puts the caret at its end; the user edits it
- * or sends it. A card that sent on press would be a demo of the agent rather
- * than a starting point for the user's own request, and this window has no place
- * for a scripted conversation.
+ * only thing on it a user could press was the folder, and the one thing a new
+ * user most needs -- which setup step is blocking them -- was nowhere on it.
+ * This is the same panel with that answer added.
  *
  * **The setup card only lists what is actually missing.** No folder, no
  * provider, no model -- each row is computed from the window's own state, so a
@@ -21,9 +14,9 @@
  * is in the title bar, one glance up from here, and a second control for it
  * would be a second thing to keep in step.
  *
- * **Nothing here is drawn without a core.** With the backend stopped, a
- * suggestion that fills a disabled field is a promise the window cannot keep --
- * the status strip is already saying why.
+ * **Nothing here is drawn without a core.** With the backend stopped, a setup
+ * row that offers a button is a promise the window cannot keep -- the status
+ * strip is already saying why.
  */
 
 import { AppMark } from "./AppMark.js";
@@ -48,64 +41,9 @@ interface Props {
   canChooseFolder?: boolean;
   /** Open one of the recent chats. */
   onOpen: (id: string) => void;
-  /** Put a sentence in the composer; the user finishes or sends it. */
-  onPrefill: (text: string) => void;
   /** Open the page that fixes a missing provider. */
   onSetup: () => void;
 }
-
-/** One suggestion: what the card says, and what it puts in the field. */
-interface Suggestion {
-  label: string;
-  text: string;
-}
-
-/**
- * The prompts, in two sets.
- *
- * With a folder, they are about *this* project, because that is what the agent
- * can see. Without one, they are about the work itself -- and none of them
- * promises a file or a change, because a model with no folder has no file to
- * open. Both sets end with the same unfinished sentence: a prefill that invites
- * the user to finish it is the one that cannot be mistaken for a command.
- */
-const PROJECT_PROMPTS: Suggestion[] = [
-  {
-    label: "Explain how this project is laid out",
-    text: "Explain how this project is laid out, starting with the top-level folders.",
-  },
-  {
-    label: "Find the entry point",
-    text: "Find this project's entry point and walk me through what happens when it starts.",
-  },
-  {
-    label: "Find the tests and what they cover",
-    text: "Find this project's tests and tell me what they cover.",
-  },
-  {
-    label: "Turn an idea into a plan",
-    text: "Turn this idea into a step-by-step plan: ",
-  },
-];
-
-const BLANK_PROMPTS: Suggestion[] = [
-  {
-    label: "Explain what you can do",
-    text: "Explain what you can do in this window and which tools you have.",
-  },
-  {
-    label: "Turn an idea into a plan",
-    text: "Turn this idea into a step-by-step plan: ",
-  },
-  {
-    label: "Draft a technical spec",
-    text: "Draft a technical spec for this: ",
-  },
-  {
-    label: "Show me a good first project",
-    text: "Suggest a small first project I could build here, and what it would involve.",
-  },
-];
 
 /** The folder's own name, out of a path, on either separator. */
 function folderName(path: string): string {
@@ -131,7 +69,6 @@ export function Launchpad({
   onChooseFolder,
   canChooseFolder = true,
   onOpen,
-  onPrefill,
   onSetup,
 }: Props) {
   const missing: Missing[] = [];
@@ -165,12 +102,6 @@ export function Launchpad({
       });
     }
   }
-
-  const suggestions = connected
-    ? project
-      ? PROJECT_PROMPTS
-      : BLANK_PROMPTS
-    : [];
 
   const recent = conversations
     .filter((c) => c.id !== activeId && c.message_count > 0)
@@ -211,23 +142,6 @@ export function Launchpad({
               ))}
             </ul>
           </section>
-        )}
-
-        {suggestions.length > 0 && (
-          <ul className="launch-suggestions">
-            {suggestions.map((suggestion) => (
-              <li key={suggestion.label}>
-                <button
-                  type="button"
-                  className="launch-card"
-                  onClick={() => onPrefill(suggestion.text)}
-                >
-                  <span className="launch-card-label">{suggestion.label}</span>
-                  <Icon name="forward" size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
 
         {recent.length > 0 && (
