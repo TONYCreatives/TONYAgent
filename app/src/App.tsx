@@ -3696,6 +3696,16 @@ export function App({
             error={docsError}
             hasProject={project !== ""}
             open={docListOpen}
+            // The way out. Docs replaces the nav (and the rail), so without
+            // this the switch exists nowhere on the page -- see `ViewSwitch`.
+            viewSwitch={
+              <ViewSwitch
+                mode={mainMode}
+                canCode={project !== ""}
+                canDocs={project !== ""}
+                onChange={(next) => setMainMode(next)}
+              />
+            }
             onOpen={(path) => void openDoc(path)}
             onCreate={() => void createDoc()}
             onDelete={(path) => void deleteDoc(path)}

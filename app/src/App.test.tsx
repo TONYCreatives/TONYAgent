@@ -1934,6 +1934,17 @@ describe("Code mode takes over the window", () => {
     assert.ok(transport.methods().includes("docs.list"), "the list was never read");
     assert.ok(one(container, ".helper .composer-inner textarea"), "no assistant composer");
     assert.equal(all(container, ".composer").length, 1, "the conversation was duplicated");
+
+    // And the way back is on the page. Docs draws neither the rail nor the
+    // conversation panel, and the switch lives in their heads -- without the
+    // copy in the document list's head, entering Docs was a one-way door.
+    const back = all(container, ".doclist .viewswitch-option").find(
+      (option) => option.textContent === "Agent",
+    );
+    assert.ok(back, "the docs workspace has no switch back");
+    await click(back!);
+    await wait(40);
+    assert.equal(container.querySelector(".app")!.getAttribute("data-mode"), "agent");
   });
 
   test("a document opens into the page, and typing writes it back", async () => {

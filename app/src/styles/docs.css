@@ -94,13 +94,25 @@
 
 .doclist-head {
   display: flex;
+  /*
+   * A column, like Code's explorer head: the switch is one row and the
+   * section's name and its one control are the next. Beside them they would
+   * not fit a 288px dock -- the switch alone is most of it.
+   */
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  flex: none;
+  padding: 8px var(--pad-panel) 9px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--chrome);
+}
+
+.doclist-head-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex: none;
-  padding: 10px var(--pad-panel);
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--chrome);
 }
 
 .doclist-title {

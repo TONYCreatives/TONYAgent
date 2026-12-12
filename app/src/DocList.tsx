@@ -15,7 +15,7 @@
  * from covering the list it is asking about.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { docName, relativeTime, type DocSummary } from "./docs.js";
 import { Icon } from "./icons.js";
@@ -37,6 +37,15 @@ interface Props {
    * that decides whether it is there.
    */
   open: boolean;
+  /**
+   * The workspace switch, drawn in this column's head.
+   *
+   * Docs is a workspace like Agent and Code, and without the switch it was a
+   * one-way door: the rail and the conversation panel are not rendered in this
+   * mode, and the switch lives in their heads. Code carries its own copy in the
+   * explorer head for the same reason -- see `ViewSwitch`.
+   */
+  viewSwitch?: ReactNode;
   onOpen: (path: string) => void;
   onCreate: () => void;
   onDelete: (path: string) => void;
@@ -50,6 +59,7 @@ export function DocList({
   error,
   hasProject,
   open,
+  viewSwitch,
   onOpen,
   onCreate,
   onDelete,
@@ -72,17 +82,20 @@ export function DocList({
       aria-hidden={open ? undefined : true}
     >
       <div className="doclist-head">
-        <span className="doclist-title">Documents</span>
-        <button
-          type="button"
-          className="doclist-new"
-          onClick={onCreate}
-          disabled={!hasProject}
-          title={hasProject ? "New document" : "Choose a project folder first"}
-          aria-label="New document"
-        >
-          <Icon name="plus" size={14} />
-        </button>
+        {viewSwitch}
+        <div className="doclist-head-row">
+          <span className="doclist-title">Documents</span>
+          <button
+            type="button"
+            className="doclist-new"
+            onClick={onCreate}
+            disabled={!hasProject}
+            title={hasProject ? "New document" : "Choose a project folder first"}
+            aria-label="New document"
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
       </div>
 
       {!hasProject ? (
