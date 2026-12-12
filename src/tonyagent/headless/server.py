@@ -624,7 +624,12 @@ class StdioServer:
         )
         if first_user and conversation.title == "New chat":
             conversation.title = title_from(first_user)
-        conversation.project = self.project
+        # The workspace's project, for a build. A chat is never bound to it on
+        # switch (see `_h_conversations_switch`), so stamping it here would file
+        # the chat under whatever folder the build side happens to have open --
+        # every time a turn ended. Chats keep the project they were given.
+        if conversation.track != "chat":
+            conversation.project = self.project
         # The plan travels with the transcript. Saved here rather than from the
         # planning tools, which have no store to write to -- and a turn is the unit
         # this app saves on, so a plan written mid-turn is banked with the turn that
@@ -1363,7 +1368,12 @@ class StdioServer:
         if conversation is None:
             raise RpcError(f"No such conversation: {conversation_id}")
         self._persist()
-        self._bind_project(conversation.project)
+        # A chat is a conversation, not a workspace: it has no tool that reads
+        # the project, so opening it must not yank the folder -- and the sandbox
+        # mounted on it -- out from under the build side still open in another
+        # tab. Its own stored project is ignored for the same reason.
+        if conversation.track != "chat":
+            self._bind_project(conversation.project)
         self._load_into_session(conversation_id)
         return {
             "conversation": conversation.summary(),

@@ -1126,6 +1126,69 @@ def test_a_conversation_with_no_project_leaves_the_folder_alone(
     )
 
 
+def test_switching_to_a_chat_leaves_the_working_folder_alone(
+    tmp_path, restore_folder
+):
+    """A chat is a conversation, not a workspace.
+
+    Chat mode has no tool that reads the project, so opening a chat must not
+    yank the folder -- and the sandbox mounted on it -- out from under the build
+    side that is still open in another tab. Its own stored project is ignored
+    for the same reason.
+    """
+    from tonyagent.core.conversations import ConversationStore
+
+    workspace = tmp_path / "workspace"
+    elsewhere = tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+
+    restore_folder.set_folder(workspace)
+    store = ConversationStore(tmp_path / "chats")
+    chat = store.create(title="Just talking", project=str(elsewhere), track="chat")
+
+    frames = _drive_with_store(
+        [{"id": 1, "method": "conversations.switch", "params": {"id": chat.id}}],
+        store=store,
+    )
+
+    assert "error" not in frames[0], frames[0]
+    assert str(restore_folder.current_folder) == str(workspace), (
+        "opening a chat moved the workspace to a folder it never reads"
+    )
+
+
+def test_a_chat_turn_does_not_refile_the_chat_under_the_workspace(tmp_path):
+    """Its own project is kept, not the build side's.
+
+    The save used to stamp the window's project onto whatever conversation it
+    was saving. For a build that is the point; for a chat, which is never bound
+    on switch, it would file the chat under the folder the build side happens to
+    be in every time a turn ended.
+    """
+    from tonyagent.core.conversations import ConversationStore
+
+    workspace = tmp_path / "workspace"
+    elsewhere = tmp_path / "elsewhere"
+    workspace.mkdir()
+    elsewhere.mkdir()
+    store = ConversationStore(tmp_path / "chats")
+    chat = store.create(title="Just talking", project=str(elsewhere), track="chat")
+    server = StdioServer(
+        _session(),
+        io.StringIO(""),
+        io.StringIO(),
+        store=store,
+        conversation_id=chat.id,
+    )
+    # The build side has another folder open while the chat is what is on screen.
+    server.project = str(workspace)
+
+    server._persist()
+
+    assert store.load(chat.id).project == str(elsewhere)
+
+
 def test_a_project_folder_that_has_gone_does_not_stop_the_switch(tmp_path):
     """A moved folder is a degraded workspace, not an unopenable chat.
 
