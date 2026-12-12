@@ -353,9 +353,12 @@ describe("the app shell's rows", () => {
     // Auto-placement fills row 1 first, so a rail or a main that did not name
     // its row would be pushed into the title bar's and move the whole window
     // down `--topbar-h`, and nothing about that failure points at the grid.
-    for (const selector of [".rail", ".main"]) {
-      assert.match(body(selector), /grid-row:\s*2\b/, `${selector} does not name row 2`);
-    }
+    //
+    // The rail spans both rows: the title bar starts beside it rather than
+    // over it, so it owns the window's top-left corner as well as the
+    // workspace below.
+    assert.match(body(".rail"), /grid-row:\s*1\s*\/\s*3\b/, ".rail does not span rows 1-2");
+    assert.match(body(".main"), /grid-row:\s*2\b/, ".main does not name row 2");
     // And each names its column, for the same reason: `.main` was once
     // auto-placed and landed in the collapsed rail's track.
     assert.match(body(".rail"), /grid-column:\s*1\b/);
@@ -1284,37 +1287,29 @@ describe("the accent is the icon's blue; the brand carries it as one gradient", 
 });
 
 // --- the bar's left corner ---------------------------------------------------
-describe("the title bar is indented past the left column", () => {
-  test("the mark takes the rail's column, so the tab still starts past it", () => {
-    // The indent used to be the bar's own padding, and it is the mark's width
-    // now. The two are equivalent: `--rail-w` of mark plus the bar's own 8px gap
-    // puts the conversation tab exactly where the padding used to -- 8px past
-    // the boundary the content below the bar is split by, which is where the
-    // reference puts its tab. The caption stays hard against the right edge, so
-    // the bar's two ends are deliberately not symmetrical.
-    //
-    // Asserted as the three parts rather than as one computed offset, because
-    // the arrangement is what matters: a `padding` that came back alongside the
-    // mark would double the indent, and that reads as "almost aligned" rather
-    // than as a bug.
-    assert.match(baseBody(".topbar"), /padding:\s*0;/);
-    assert.match(baseBody(".topbar"), /gap:\s*8px/);
-    assert.match(baseBody(".topbar-mark"), /width:\s*var\(--rail-w\)/);
+describe("the title bar starts past the left column", () => {
+  test("in Agent and Trajectory the bar is column 2 onward", () => {
+    // The rail runs to the window's top, so the bar begins where it ends.
+    // This is also what makes opening the sidebar push the tabs: the first
+    // track grows from the rail's 64 to the dock's 288 and the whole bar moves
+    // with it, rather than the panel sliding over what the user is reading.
+    assert.match(
+      SOURCE,
+      /\.app\[data-mode="agent"\] \.topbar[^{]*\{[^}]*grid-column:\s*2\s*\/\s*-1/,
+      "the bar does not start after the left column",
+    );
+    // The mark no longer reserves the rail's width -- the rail is the column
+    // -- so it is snug instead of a second 64px box.
+    assert.match(baseBody(".topbar-mark"), /width:\s*auto/);
   });
 
-  test("and the indent does NOT follow the conversation panel", () => {
-    // This used to be the other way round: `.app.rail-open .topbar` indented by
-    // `--rail-w-expanded` so the tab moved right with the widened column.
-    //
-    // Now it must not, and the reason is the panel's position rather than a
-    // preference. The panel is anchored *below* the bar (`top:
-    // var(--topbar-h)`), the same as the Files panel and for the same reason --
-    // a panel that started at y=0 would cover the caption buttons and take the
-    // drag region with them. So the bar's left region is always exactly the
-    // rail, open panel or not, and an indent that tracked the panel would put
-    // the tab 255px right of the panel's own left edge with nothing under it.
-    assert.doesNotMatch(SOURCE, /\.app\.rail-open \.topbar/);
-    assert.match(body(".chatlist"), /top:\s*var\(--topbar-h\)/);
+  test("and the panel reaches the window's top", () => {
+    // It is the expanded state of the same left column as the rail, and the
+    // rail now runs from the window's top: a panel starting below the bar
+    // would leave a notch above the one sidebar that is open. Its head is
+    // exactly `--topbar-h`, so its controls land where the rail's toggle was.
+    assert.match(body(".chatlist"), /top:\s*0\b/);
+    assert.match(body(".chatlist-head"), /height:\s*var\(--topbar-h\)/);
   });
 });
 

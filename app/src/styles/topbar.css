@@ -1,7 +1,9 @@
 
 /* --- top bar ------------------------------------------------------------- */
 .topbar {
-  /* Spans every column: this is the title bar, so it is as wide as the window. */
+  /* Spans every column: this is the title bar, so it is as wide as the window.
+     In the two modes that have a left sidebar it starts after it instead -- see
+     the rule below -- because that column now runs to the window's top. */
   grid-column: 1 / -1;
   grid-row: 1;
   display: flex;
@@ -30,6 +32,23 @@
    * is nothing worth selecting anyway.
    */
   user-select: none;
+}
+
+/*
+ * In Agent and Trajectory the bar starts where the left sidebar ends.
+ *
+ * The rail owns column 1 from the window's top now (see `.rail`), so a bar
+ * spanning every column would either cover it or be covered by it. Starting in
+ * column 2 is also what makes opening the sidebar *push* the tabs: the column
+ * grows from the rail's 64 to the dock's 288 and the whole bar moves with it,
+ * rather than the panel sliding over what the user is reading.
+ *
+ * Code, Docs and Settings keep the full-width bar: their left columns are
+ * panels under it, not the window's edge.
+ */
+.app[data-mode="agent"] .topbar,
+.app[data-mode="trajectory"] .topbar {
+  grid-column: 2 / -1;
 }
 
 /*
@@ -95,9 +114,16 @@
 .topbar-mark {
   display: grid;
   place-items: center;
-  width: var(--rail-w);
+  /*
+   * Snug, not `--rail-w`. That width existed so the tab after it started 8px
+   * past the rail's boundary -- but the rail itself now fills the window's
+   * corner in the modes that have one (see `.rail`), so a second 64px box here
+   * would only push the mark 64px into the bar. The bar's own 8px gap follows.
+   */
+  width: auto;
   height: 100%;
   flex: none;
+  padding: 0 8px 0 14px;
   color: var(--fg);
 }
 

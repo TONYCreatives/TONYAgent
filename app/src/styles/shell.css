@@ -200,6 +200,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /*
+   * One track, so the bar takes it: the sidebar rule that starts the bar in
+   * column 2 has no column 2 to start in here, and the rail floats over the
+   * centre instead of owning a column.
+   */
+  .app[data-mode="agent"] .topbar,
+  .app[data-mode="trajectory"] .topbar {
+    grid-column: 1 / -1;
+  }
+
   .app[data-mode="agent"] .main {
     grid-column: 1;
     /*
@@ -229,6 +239,9 @@
    */
   .app[data-mode="agent"] .rail {
     position: absolute;
+    /* The rail's own row below the bar at this width: the bar is full-width
+       here, and a full-height strip would cover its mark and its first tab. */
+    grid-row: 2;
     top: 0;
     bottom: var(--statusbar-h);
     left: 0;
@@ -273,6 +286,7 @@
 
   .app[data-mode="trajectory"] .rail {
     position: absolute;
+    grid-row: 2;
     top: 0;
     bottom: var(--statusbar-h);
     left: 0;

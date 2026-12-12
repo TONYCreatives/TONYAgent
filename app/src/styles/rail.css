@@ -1,10 +1,16 @@
 
 /* --- icon rail ----------------------------------------------------------- */
 /*
- * Column 1, row 2, and a full-height --chrome strip: `--rail-w` down the left
- * edge from under the title bar to the bottom of the window.
+ * Column 1, rows 1-2, and a full-height --chrome strip: `--rail-w` down the left
+ * edge from the window's top to the status bar.
  *
- * Three of those four facts are grid placement, and they are here rather than
+ * The rail takes the title bar's corner rather than starting under it. It is
+ * the window's left edge and the title bar is not drawn over it any more --
+ * `.topbar` begins in column 2 while this occupies column 1 (see the note
+ * there), so the strip reads as one continuous surface and the toggle is the
+ * first thing at the top-left, where the eye looks for it.
+ *
+ * Three of those facts are grid placement, and they are here rather than
  * near `.app` because this is the only rule that has anything to say about the
  * rail at all. It is a grid item in its own right: the conversation list used to
  * share a column with it and has been moved out to an overlay (`.chatlist`), so
@@ -23,7 +29,7 @@
  */
 .rail {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1 / 3;
   display: flex;
   flex-direction: column;
   align-items: center;

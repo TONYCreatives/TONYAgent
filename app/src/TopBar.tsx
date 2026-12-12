@@ -243,8 +243,8 @@ export function TopBar({
         cannot disagree.
 
         It is a drag region like the rest of the bar's empty surface -- the class
-        has to be on the element a press lands on, and 64x52 of dead title bar
-        would be the one patch of the window that cannot be dragged by.
+        has to be on the element a press lands on, and a patch of dead title bar
+        would be the one part of the window that cannot be dragged by.
       */}
       <div className={`topbar-mark ${DRAG_REGION_CLASS}`}>
         <AppMark size={22} />

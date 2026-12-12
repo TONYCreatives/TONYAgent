@@ -35,12 +35,17 @@
  * two -- Search and Settings -- in its foot; see `.chatlist-foot`, and the
  * toggle that closes it in `.chatlist-head`.
  *
- * `top: var(--topbar-h)` for the reason `.sidebar` also starts there -- it
- * would otherwise cover the caption buttons and take the drag region with them.
+ * The panel reaches the window's top, over the title bar's left end.
+ *
+ * It is the expanded state of the same left column the rail is, and the rail
+ * now runs from the top (see `.rail`), so starting this at `--topbar-h` would
+ * leave a 52px notch above the one sidebar that is open. Its own head is
+ * exactly `--topbar-h` tall, so the toggle and the wordmark land where the
+ * rail's toggle was and the bar to the right of it is untouched.
  */
 .chatlist {
   position: absolute;
-  top: var(--topbar-h);
+  top: 0;
   /* x=0, over the rail: the two are one sidebar at two widths -- see above. */
   left: 0;
   /* And it stops on the status bar rather than at the window's edge. It used to
