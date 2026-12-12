@@ -53,7 +53,9 @@ interface Props {
    */
   updateAvailable: boolean;
   /**
-   * Which workspace is in front, for the strip's compact switch.
+   * Which workspace is in front, for the strip's compact switch, or undefined
+   * when there is nothing to switch to (a chat, whose window is the
+   * conversation and nothing else).
    *
    * The rail is the nav's collapsed state at 1100 and below, in every mode --
    * including Trajectory, which is a workspace beside Agent rather than a page
@@ -61,7 +63,7 @@ interface Props {
    * Trajectory was to open the nav first, and on a window where the nav is an
    * overlay that is a panel you have to find before you can leave.
    */
-  view: ViewMode | "settings";
+  view?: ViewMode | "settings";
   /** True when a project is open, so the code half has something to show. */
   canCode: boolean;
   /** True when a project is open, so there is a folder to keep documents in. */
@@ -282,13 +284,15 @@ export function IconRail({
 
       {/* The nav's switch, in its collapsed form: which workspace is in front,
           and the three of them behind it. See `RailViewButton`. */}
-      <RailViewButton
-        mode={view}
-        canCode={canCode}
-        canDocs={canDocs}
-        onChoose={onViewChange}
-        glyphs={VIEW_GLYPHS}
-      />
+      {view && (
+        <RailViewButton
+          mode={view}
+          canCode={canCode}
+          canDocs={canDocs}
+          onChoose={onViewChange}
+          glyphs={VIEW_GLYPHS}
+        />
+      )}
 
       {/*
         No mark here, and its absence is deliberate.

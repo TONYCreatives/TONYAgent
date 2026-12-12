@@ -1738,6 +1738,57 @@ describe("a chat-only provider is offered in Chat mode only", () => {
     );
   });
 
+  test("a chat drops the workspace switch, a build keeps it", async () => {
+    // Code, Docs and Trajectory are views of a project conversation; a chat has
+    // no project to view. The switch lives in the nav's head, so this opens the
+    // nav for each track and reads it there.
+    const BUILD_ID = "a".repeat(32);
+    const CHAT_ID = "b".repeat(32);
+    const { container } = await mount({
+      "providers.list": LOCAL,
+      "mode.list": MODES,
+      "conversations.list": {
+        conversations: [
+          conversation({ id: BUILD_ID, title: "Work", track: "build" }),
+          conversation({ id: CHAT_ID, title: "Talk", track: "chat" }),
+        ],
+      },
+      "conversations.switch": (request: { params: { id: string } }) =>
+        request.params.id === CHAT_ID
+          ? {
+              conversation: conversation({ id: CHAT_ID, title: "Talk", track: "chat" }),
+              messages: [],
+              mode: "chat",
+              disconnected_provider: "",
+            }
+          : {
+              conversation: conversation({ id: BUILD_ID, title: "Work", track: "build" }),
+              messages: [],
+              mode: "build",
+              disconnected_provider: "",
+            },
+    });
+
+    await click(one(container, ".rail-toggle")!);
+    await wait(40);
+    assert.ok(one(container, ".viewswitch"), "a build lost its workspace switch");
+
+    const chatRow = all(container, ".chatrow-open").find((row) =>
+      row.textContent?.includes("Talk"),
+    );
+    assert.ok(chatRow, "the chat row is missing");
+    await click(chatRow!);
+    await wait(exitDurationMs() + 80);
+
+    await click(one(container, ".rail-toggle")!);
+    await wait(40);
+    assert.equal(
+      one(container, ".viewswitch"),
+      null,
+      "the workspace switch survived into a chat",
+    );
+  });
+
   test("a provider the mode could not keep is reported, not silently dropped", async () => {
     const { container } = await mount({
       "providers.list": LOCAL,
@@ -2207,8 +2258,17 @@ describe("Code mode takes over the window", () => {
       0,
       "the toggle re-moded instead of minting, clearing the open transcript",
     );
+    // A chat has no workspace switch (Agent / Code / Docs / Trajectory are
+    // views of a project conversation), so crossing into one from Code has to
+    // bring the window back to the conversation -- otherwise it is left in a
+    // workspace with no control to leave it.
+    assert.equal(
+      container.querySelector(".app")!.getAttribute("data-mode"),
+      "agent",
+      "a chat left the window in Code, which it has no switch to leave from",
+    );
     assert.match(
-      one(container, ".helper .hint")?.textContent ?? "",
+      one(container, ".hint")?.textContent ?? "",
       /Nothing is read, run or changed/,
       "the helper does not explain Chat's lack of reach",
     );

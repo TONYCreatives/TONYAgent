@@ -918,6 +918,31 @@ describe("the list groups chats by project", () => {
     );
   });
 
+  test("chats are one group of their own, whatever folder made them", async () => {
+    // A chat is not about a folder -- its tools touch neither the project nor
+    // the machine -- so its list must not depend on which folder is open.
+    const container = await renderList(
+      [
+        conversation({ id: "c1", title: "Just talking", project: API, track: "chat" }),
+        conversation({ id: "c2", title: "Another chat", project: TONY, track: "chat" }),
+        conversation({ id: "b1", title: "Build work", project: TONY }),
+      ],
+      "",
+      true,
+      TONY,
+    );
+
+    assert.deepEqual(texts(container, ".chatlist-group-name"), [
+      "Chats",
+      "TONYAgent",
+    ]);
+    assert.deepEqual(titles(container), [
+      "Just talking",
+      "Another chat",
+      "Build work",
+    ]);
+  });
+
   test("an empty conversation is not listed until it has a message", async () => {
     // A chat created but not yet said into -- the one the core reuses at boot, or
     // a "+" chat with nothing typed -- is a draft, not a chat. The panel lists a

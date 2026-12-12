@@ -2471,6 +2471,24 @@ export function App({
     [track, startNewChat],
   );
 
+  /*
+   * A chat is not a workspace.
+   *
+   * Code, Docs and Trajectory are views of a project conversation; a chat has
+   * no project to view, and the switch for them is not drawn while one is open
+   * (see the nav's `viewSwitch`). Entering a chat -- by opening it, or by
+   * pressing Chat in the track toggle -- puts the window back on the
+   * conversation, so losing the control cannot strand it in a workspace the
+   * chat is not in. Settings is left alone: it is a page, not one of those
+   * views, and it has its own way out.
+   */
+  useEffect(() => {
+    if (track !== "chat") return;
+    if (mainMode === "code" || mainMode === "docs" || mainMode === "trajectory") {
+      setMainMode("agent");
+    }
+  }, [track, mainMode]);
+
   /**
    * Delete a conversation, and start a fresh one if it was the open one.
    *
@@ -3462,7 +3480,8 @@ export function App({
           onSearch={() => openSidebarPane("search")}
           // The rail's own switch, because the nav it belongs to is closed at
           // this width -- and in Trajectory that is the only way back out.
-          view={mainMode}
+          // Absent in a chat, whose window has no other workspace to switch to.
+          view={track === "chat" ? undefined : mainMode}
           canCode={project !== ""}
           canDocs={project !== ""}
           onViewChange={(next) => setMainMode(next)}
@@ -3487,14 +3506,20 @@ export function App({
             the explorer head while its nav is still a column of files; Settings
             renders none, because the page's back control is its way out and
             the switch's three workspaces are not "views of" it.
+
+            And none in a chat: Code, Docs and Trajectory are views of a
+            project conversation, and a chat has no project to view. The track
+            toggle in the title bar is the way back to the working modes.
           */
           viewSwitch={
-            <ViewSwitch
-              mode={mainMode}
-              canCode={project !== ""}
-              canDocs={project !== ""}
-              onChange={(next) => setMainMode(next)}
-            />
+            track === "chat" ? undefined : (
+              <ViewSwitch
+                mode={mainMode}
+                canCode={project !== ""}
+                canDocs={project !== ""}
+                onChange={(next) => setMainMode(next)}
+              />
+            )
           }
           onNewChat={() => void startNewChat()}
           onSkills={useSkills}

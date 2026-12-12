@@ -120,9 +120,11 @@ function fileDir(path: string): string {
  * only exists inside a render is a rule with no test.
  */
 export interface ProjectGroup {
-  /** The folder the chats are filed under, or "" for the ones with none. */
+  /** Stable identity: a folder path, or the chats group's own name. */
+  key: string;
+  /** The folder the chats are filed under, or "" for the chats group. */
   path: string;
-  /** The last segment of `path`, or a name for the no-project group. */
+  /** The last segment of `path`, or the group's own name. */
   name: string;
   conversations: ConversationSummary[];
 }
@@ -132,12 +134,24 @@ export function groupByProject(
   activeProject: string,
 ): ProjectGroup[] {
   const started = conversations.filter((conversation) => conversation.message_count > 0);
+  // **Chats first, and all of them together.** A chat is not about a folder --
+  // it is the track whose tools touch neither the project nor the machine -- so
+  // filing it under the path it happened to be created in would put a pure
+  // conversation beneath somebody's directory. One group for every chat,
+  // wherever it was made, is what makes the chat list independent of folders.
+  const chats = started.filter((conversation) => conversation.track === "chat");
+  const groups: ProjectGroup[] = [];
+  if (chats.length > 0) {
+    groups.push({ key: "track:chat", path: "", name: "Chats", conversations: chats });
+  }
   const byPath = new Map<string, ProjectGroup>();
   for (const conversation of started) {
+    if (conversation.track === "chat") continue;
     const path = conversation.project || "";
     let group = byPath.get(path);
     if (!group) {
       group = {
+        key: path || "no-project",
         path,
         name: path ? projectName(path) : "No project",
         conversations: [],
@@ -146,9 +160,10 @@ export function groupByProject(
     }
     group.conversations.push(conversation);
   }
-  const groups = [...byPath.values()];
-  const index = activeProject ? groups.findIndex((g) => g.path === activeProject) : -1;
-  if (index > 0) groups.unshift(...groups.splice(index, 1));
+  const builds = [...byPath.values()];
+  const index = activeProject ? builds.findIndex((g) => g.path === activeProject) : -1;
+  if (index > 0) builds.unshift(...builds.splice(index, 1));
+  groups.push(...builds);
   return groups;
 }
 
@@ -686,7 +701,7 @@ const [openMenuAt, setOpenMenuAt] = useState<Menu | null>(null);
       ) : (
         <ul className="chatlist-rows">
           {groups.map((group) => (
-            <Fragment key={group.path || "no-project"}>
+            <Fragment key={group.key}>
               {/*
                 One header per project, and the whole path on hover: two
                 folders can share a last segment, and this is the only thing
