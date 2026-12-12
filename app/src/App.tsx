@@ -2223,12 +2223,20 @@ export function App({
           conversation?: ConversationSummary;
           messages?: unknown[];
           mode?: string;
+          project?: string;
           disconnected_provider?: string;
         };
         showMessages(result.messages ?? []);
         const opened = result.conversation;
         if (opened) {
           setConversation(opened.id);
+          // The project the core just rebound to. Without adopting it every
+          // gate built on `project` -- Code, Docs, Search, the file tree --
+          // keeps answering for the chat that was open before, while the tools
+          // already work in this one's folder. That disagreement is the whole
+          // reason a window could only hold one project: the reply carried it
+          // and nothing read it.
+          if (opened.project) setProject(opened.project);
           // The track rides the summary, and the mode rides the reply: the
           // core adopted both while loading, so the window paints what is in
           // force rather than sending a `mode.set` of its own -- which would

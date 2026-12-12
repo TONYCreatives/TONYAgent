@@ -478,6 +478,33 @@ describe("the sidebar, driven through the window", () => {
     await wait(80);
   });
 
+  test("opening a chat in another project follows it", async () => {
+    // The switch reply carries the chat's project, and the window has to adopt
+    // it: the core rebinds its folder on switch, so a window that kept its own
+    // would show one project's files over another project's conversation.
+    const { container } = await mount({
+      state: { ...BOOT.state, project: "C:/x/tony" },
+      "conversations.list": {
+        conversations: [
+          conversation({ id: "b", title: "Endpoint notes", project: "D:/work/api" }),
+        ],
+      },
+      "conversations.switch": {
+        conversation: conversation({ id: "b", project: "D:/work/api" }),
+        messages: [],
+      },
+    });
+
+    await click(one(container, ".rail-toggle")!);
+    await click(one(container, ".chatrow-open")!);
+    await wait(exitDurationMs() + 80);
+
+    // The panel closed on the pick; open it again and the window is in the
+    // chat's project, not the one it booted on.
+    await click(one(container, ".rail-toggle")!);
+    assert.deepEqual(texts(container, ".chatlist-folder-name"), ["api"]);
+  });
+
   test("a restored chat does not replay the raw text a tool returned", async () => {
     // Re-entering a conversation used to paste the tool's own output back into
     // the transcript. `_persist` writes every message including the `tool`
@@ -777,11 +804,11 @@ describe("New chat files the conversation under a project", () => {
     );
   });
 
-  test("the list shows the folder the window is working in, and no other", async () => {
-    // The window passes the list through and lets the panel scope it. This is
+  test("the list shows every project's chats, the open one's group first", async () => {
+    // The window passes the list through and lets the panel group it. This is
     // the check that the *project* reaches the panel at all -- `state.project`
-    // is what decides which rows are drawn, and it arrives on a different call
-    // from the list it filters.
+    // is what pins the active group, and it arrives on a different call from the
+    // list it orders.
     const { container } = await mountWithPicker(
       {
         state: { ...BOOT.state, project: "D:/work/api" },
@@ -796,7 +823,11 @@ describe("New chat files the conversation under a project", () => {
     );
 
     await click(one(container, ".rail-toggle")!);
-    assert.deepEqual(texts(container, ".chatrow-title"), ["Endpoint notes"]);
+    assert.deepEqual(texts(container, ".chatrow-title"), [
+      "Endpoint notes",
+      "Alpha work",
+    ]);
+    assert.deepEqual(texts(container, ".chatlist-group-name"), ["api", "tony"]);
     assert.deepEqual(texts(container, ".chatlist-folder-name"), ["api"]);
   });
 

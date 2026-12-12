@@ -75,18 +75,22 @@ Window:
 - The local runtime already re-points `module.WORKSPACE`; keyed instances remove
   the stop/restart churn on every switch.
 
-### Phase 4 -- the window
-- Sidebar groups conversations by project again (recover `groupByProject` from
-  `5093acb`), with the project block as a picker over `recent`.
-- Adopt the `project` that `conversations.switch` already returns; a tab carries
-  its conversation, and the conversation carries the project, so Code / Docs /
-  Search follow the active tab rather than a window-wide value.
-- Stop moving the open chat when the folder changes (`chooseFolder`); picking a
-  folder starts or re-files a chat explicitly.
-- Launchpad recent chats: filter by project like the sidebar (it does not,
-  today).
-- Persist open tabs (and their projects) instead of one `folder.current`
+### Phase 4 -- the window (started)
+- [x] Sidebar groups conversations by project (`groupByProject`, recovered from
+  `5093acb`), the active project's group pinned first and chats with no project
+  under their own header -- not dropped.
+- [x] Adopt the `project` that `conversations.switch` already returns: a tab
+  carries its conversation, the conversation carries the project, so Code /
+  Docs / Search follow the active tab rather than a window-wide value.
+- [ ] Stop moving the open chat when the folder changes (`chooseFolder`). It
+  still re-files the open chat, which is consistent while `project` is the open
+  chat's project, but is a surprise once the list groups everything.
+- [ ] Launchpad recent chats: left showing every project for now -- it is a way
+  into another project from the start screen. Decide whether that stays.
+- [ ] Persist open tabs (and their projects) instead of one `folder.current`
   deciding what a launch restores.
+- [ ] The project block as a picker over `recent` (`config.toml` already keeps
+  the list; today only the CLI TUI shows it).
 
 ### Phase 5 -- parallel turns (optional, only if wanted)
 The server is serial today: one line, dispatch, drain, next. Several projects

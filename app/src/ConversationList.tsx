@@ -37,7 +37,7 @@
  * styles.css can tell an arriving panel from a leaving one.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDelayedUnmount, useLastValue } from "./useDelayedUnmount.js";
 import { useDismiss } from "./useDismiss.js";
@@ -90,23 +90,26 @@ function fileDir(path: string): string {
 }
 
 /**
- * The rows the sidebar shows: the current folder's chats, and nothing else.
+ * The rows the sidebar shows, grouped under the project each chat belongs to.
  *
- * **One folder at a time.** The window works in a single project folder, so this
- * list is that folder's conversations rather than a tree of every folder the app
- * has ever been pointed at. A chat is bonded to the folder it is about --
- * `Conversation.project`, which the core persists -- so another folder's chats
- * are not gone, they are somewhere else, and changing back to that folder brings
- * them back. That is why this is a filter and not a delete.
+ * **One window, several projects.** A chat is bonded to the folder it is about
+ * -- `Conversation.project`, which the core persists -- and with more than one
+ * project open the list cannot be a filter: a chat from another folder is not
+ * "somewhere else", it is one click away, and hiding it was only ever right
+ * while the window could hold one folder. The group header is what makes the
+ * list readable as several folders; without it the rows are one undifferentiated
+ * column.
  *
- * **No folder open is not a folder called `""`.** With nothing chosen there is
- * nothing to scope by, so the list shows everything. The alternative -- showing
- * only the chats that have no folder -- would greet a first run with an empty
- * list while the user's real chats sat behind a folder they had not picked yet.
+ * **The active project's group is pinned first.** It is the one the window is
+ * working in, and a list that put it wherever its newest chat happened to sort
+ * would make every switch a scroll. Only reordered when it is actually present:
+ * before the first conversation exists there is nothing to pin, and a group
+ * list with a hole in it would be a rendering of an absence.
  *
- * **A chat with no folder shows only in that no-folder state.** It is what every
- * conversation saved before `project` existed is; it is a real chat, it is just
- * not about any folder yet.
+ * **A chat with no project is grouped under `""` rather than dropped.** A chat
+ * saved before `project` existed, or one started with no folder, is still a real
+ * conversation the user can open; hiding it would be the list quietly losing
+ * rows. Its header says so rather than drawing an empty name.
  *
  * **A chat is listed once it has a message, not when it is created.** The empty
  * conversation the core reuses at boot, and a fresh "+" chat with nothing typed
@@ -116,16 +119,37 @@ function fileDir(path: string): string {
  * Exported because it is the rule the whole feature turns on, and a rule that
  * only exists inside a render is a rule with no test.
  */
-export function rowsForFolder(
+export interface ProjectGroup {
+  /** The folder the chats are filed under, or "" for the ones with none. */
+  path: string;
+  /** The last segment of `path`, or a name for the no-project group. */
+  name: string;
+  conversations: ConversationSummary[];
+}
+
+export function groupByProject(
   conversations: ConversationSummary[],
-  project: string,
-): ConversationSummary[] {
-  // A chat is listed once it has a message. The empty conversation the core
-  // reuses at boot, and a "+" chat with nothing typed yet, are left out: the
-  // panel is the user's chats, not a shelf of untitled drafts.
+  activeProject: string,
+): ProjectGroup[] {
   const started = conversations.filter((conversation) => conversation.message_count > 0);
-  if (!project) return started;
-  return started.filter((conversation) => conversation.project === project);
+  const byPath = new Map<string, ProjectGroup>();
+  for (const conversation of started) {
+    const path = conversation.project || "";
+    let group = byPath.get(path);
+    if (!group) {
+      group = {
+        path,
+        name: path ? projectName(path) : "No project",
+        conversations: [],
+      };
+      byPath.set(path, group);
+    }
+    group.conversations.push(conversation);
+  }
+  const groups = [...byPath.values()];
+  const index = activeProject ? groups.findIndex((g) => g.path === activeProject) : -1;
+  if (index > 0) groups.unshift(...groups.splice(index, 1));
+  return groups;
 }
 
 interface Props {
@@ -384,18 +408,19 @@ const [openMenuAt, setOpenMenuAt] = useState<Menu | null>(null);
   // picker and the budget popover, which had the same unguarded listener.
   const menuNodeRef = useRef<HTMLDivElement | null>(null);
 
-  const rows = useMemo(
-    () => rowsForFolder(conversations, project),
+  const groups = useMemo(
+    () => groupByProject(conversations, project),
     [conversations, project],
   );
 
   /**
-   * The folder the next chat will be filed under, and the folder this list is
-   * showing -- the same one, which is the point of the whole feature.
+   * The folder the next chat will be filed under -- the active project.
    *
    * Read from `project` rather than derived from the rows: a folder can be open
    * before it has any conversations, and a label taken off the rows would say
-   * "no project" at exactly the moment the user is deciding where to type.
+   * "no project" at exactly the moment the user is deciding where to type. The
+   * list itself is no longer scoped by it; it groups every project's chats and
+   * pins this one's group first (see `groupByProject`).
    */
   const projectLabel = project ? projectName(project) : "";
 
@@ -653,92 +678,111 @@ const [openMenuAt, setOpenMenuAt] = useState<Menu | null>(null);
         )}
       </div>
 
-      {rows.length === 0 ? (
+      {groups.length === 0 ? (
         // Silent rather than a placeholder: an empty list with one button in it
         // already says what to do, and a line of text saying "no conversations"
         // just pushes the button down.
         <div className="chatlist-empty" />
       ) : (
         <ul className="chatlist-rows">
-          {rows.map((conversation) => (
-            <li
-              key={conversation.id}
-              className={`chatrow${
-                conversation.id === active ? " is-active" : ""
-              }`}
-              onContextMenu={(event) => {
-                // The browser's own menu offers "search image for"
-                // and "inspect", neither of which means anything on
-                // a title.
-                event.preventDefault();
-                // Below the pointer, like the row's own button: the menu
-                // used to open with its corner on the cursor, so the click
-                // that asked for it already sat over "Rename".
-                openMenu(
-                  conversation.id,
-                  pointerBounds(event.clientX, event.clientY),
-                );
-              }}
-            >
-              {editing === conversation.id ? (
-                <input
-                  ref={inputRef}
-                  className="chatrow-input"
-                  value={draft}
-                  aria-label="Conversation name"
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      commitRename(true);
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      commitRename(false);
-                    }
+          {groups.map((group) => (
+            <Fragment key={group.path || "no-project"}>
+              {/*
+                One header per project, and the whole path on hover: two
+                folders can share a last segment, and this is the only thing
+                on the panel saying which project the rows under it belong
+                to. `role="presentation"` because it is a label inside the
+                list, not a chat the user can open.
+              */}
+              <li
+                className="chatlist-group-name"
+                title={group.path || undefined}
+                role="presentation"
+              >
+                <Icon name="folder" size={12} />
+                <span>{group.name}</span>
+              </li>
+              {group.conversations.map((conversation) => (
+                <li
+                  key={conversation.id}
+                  className={`chatrow${
+                    conversation.id === active ? " is-active" : ""
+                  }`}
+                  onContextMenu={(event) => {
+                    // The browser's own menu offers "search image for"
+                    // and "inspect", neither of which means anything on
+                    // a title.
+                    event.preventDefault();
+                    // Below the pointer, like the row's own button: the menu
+                    // used to open with its corner on the cursor, so the click
+                    // that asked for it already sat over "Rename".
+                    openMenu(
+                      conversation.id,
+                      pointerBounds(event.clientX, event.clientY),
+                    );
                   }}
-                  onBlur={() => commitRename(true)}
-                />
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="chatrow-open"
-                    onClick={() => onOpen(conversation.id)}
-                    disabled={busy}
-                    title={conversation.title}
-                  >
-                    <span className="chatrow-title">
-                      {conversation.title}
-                    </span>
-                    <span className="chatrow-meta">
-                      {when(conversation.updated_at)}
-                      {conversation.message_count > 0 && (
-                        <> · {conversation.message_count}</>
-                      )}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="chatrow-more"
-                    onClick={(event) => {
-                      // The button's own box, and the placement decides which
-                      // side of it the menu goes: below it in a tall window,
-                      // above it in a short one.
-                      openMenu(
-                        conversation.id,
-                        event.currentTarget.getBoundingClientRect(),
-                      );
-                    }}
-                    title="Rename, duplicate or delete"
-                    aria-label={`Options for ${conversation.title}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.id === conversation.id}
-                  >
-                    <Icon name="menu" size={12} />
-                  </button>
-                </>
-              )}
-            </li>
+                >
+                  {editing === conversation.id ? (
+                    <input
+                      ref={inputRef}
+                      className="chatrow-input"
+                      value={draft}
+                      aria-label="Conversation name"
+                      onChange={(event) => setDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          commitRename(true);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          commitRename(false);
+                        }
+                      }}
+                      onBlur={() => commitRename(true)}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="chatrow-open"
+                        onClick={() => onOpen(conversation.id)}
+                        disabled={busy}
+                        title={conversation.title}
+                      >
+                        <span className="chatrow-title">
+                          {conversation.title}
+                        </span>
+                        <span className="chatrow-meta">
+                          {when(conversation.updated_at)}
+                          {conversation.message_count > 0 && (
+                            <> · {conversation.message_count}</>
+                          )}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="chatrow-more"
+                        onClick={(event) => {
+                          // The button's own box, and the placement decides which
+                          // side of it the menu goes: below it in a tall window,
+                          // above it in a short one.
+                          openMenu(
+                            conversation.id,
+                            event.currentTarget.getBoundingClientRect(),
+                          );
+                        }}
+                        title="Rename, duplicate or delete"
+                        aria-label={`Options for ${conversation.title}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menu?.id === conversation.id}
+                      >
+                        <Icon name="menu" size={12} />
+                      </button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </Fragment>
           ))}
         </ul>
       )}

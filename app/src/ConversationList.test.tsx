@@ -19,7 +19,7 @@ import { describe, test } from "node:test";
 
 import {
   ConversationList,
-  rowsForFolder,
+  groupByProject,
   type ConversationSummary,
 } from "./ConversationList.js";
 import {
@@ -833,17 +833,17 @@ describe("renaming a conversation", () => {
   });
 });
 
-// --- one folder at a time ---------------------------------------------------
-describe("the list is the current folder's chats", () => {
+// --- several projects at once ---------------------------------------------
+describe("the list groups chats by project", () => {
   // Windows paths, escaped twice. A single backslash here would be an escape
   // sequence that JS eats -- `"\Users"` is `Users` -- and the test would then be
   // filtering on a path no Windows machine has ever produced.
   const TONY = "C:\\Users\\iig2y\\Desktop\\TONYAgent";
   const API = "D:\\work\\api";
 
-  test("only the open folder's conversations are drawn", async () => {
-    // The whole change. One folder at a time: the list is the folder the window
-    // is working in, not a tree of every folder it has ever been pointed at.
+  test("every project's conversations are drawn, not just the open one", async () => {
+    // One window, several projects: a chat from another folder is one click
+    // away, not something to hide.
     const container = await renderList(
       [
         conversation({ title: "Alpha work", project: TONY }),
@@ -854,26 +854,67 @@ describe("the list is the current folder's chats", () => {
       TONY,
     );
 
-    assert.deepEqual(titles(container), ["Alpha work"]);
+    assert.deepEqual(titles(container), ["Alpha work", "Endpoint notes"]);
+    assert.deepEqual(texts(container, ".chatlist-group-name"), [
+      "TONYAgent",
+      "api",
+    ]);
   });
 
-  test("another folder's chats are filtered, not deleted", async () => {
-    // They are still in what the core reported -- this is a view of one folder,
-    // and changing back to that folder is what brings them back. Asserted on the
-    // rule directly, because "not drawn" and "gone" look identical in the DOM
-    // and only one of them is acceptable.
-    const all = [
+  test("the open project's group is pinned first", async () => {
+    const container = await renderList(
+      [
+        conversation({ title: "Alpha work", project: TONY }),
+        conversation({ id: "b", title: "Endpoint notes", project: API }),
+      ],
+      "",
+      true,
+      API,
+    );
+
+    assert.deepEqual(texts(container, ".chatlist-group-name"), [
+      "api",
+      "TONYAgent",
+    ]);
+  });
+
+  test("a group header carries the whole path on hover", async () => {
+    // Two folders called `api` in different trees are the same label otherwise.
+    const container = await renderList(
+      [conversation({ project: API })],
+      "",
+      true,
+      API,
+    );
+    const head = one(container, ".chatlist-group-name")!;
+
+    assert.deepEqual(texts(container, ".chatlist-group-name span"), ["api"]);
+    assert.equal(head.title, API);
+  });
+
+  test("a chat with no project gets its own header, not a drop", async () => {
+    const container = await renderList([
+      conversation({ title: "Old chat", project: "" }),
+    ]);
+
+    assert.deepEqual(titles(container), ["Old chat"]);
+    assert.deepEqual(texts(container, ".chatlist-group-name"), ["No project"]);
+  });
+
+  test("another project's chats are grouped, not deleted", async () => {
+    // Asserted on the rule directly: the groups are a view, and every chat is
+    // still in them exactly once.
+    const chats = [
       conversation({ title: "Alpha work", project: TONY }),
       conversation({ id: "b", title: "Endpoint notes", project: API }),
     ];
 
+    const groups = groupByProject(chats, API);
+
+    assert.deepEqual(groups.map((group) => group.name), ["api", "TONYAgent"]);
     assert.deepEqual(
-      rowsForFolder(all, API).map((c) => c.title),
-      ["Endpoint notes"],
-    );
-    assert.deepEqual(
-      rowsForFolder(all, TONY).map((c) => c.title),
-      ["Alpha work"],
+      groups.flatMap((group) => group.conversations.map((c) => c.title)),
+      ["Endpoint notes", "Alpha work"],
     );
   });
 
@@ -881,20 +922,15 @@ describe("the list is the current folder's chats", () => {
     // A chat created but not yet said into -- the one the core reuses at boot, or
     // a "+" chat with nothing typed -- is a draft, not a chat. The panel lists a
     // conversation from its first message, which is also what titles the row.
-    const all = [
+    const container = await renderList([
       conversation({ title: "New chat", message_count: 0 }),
       conversation({ id: "b", title: "Real chat", message_count: 1 }),
-    ];
-    assert.deepEqual(
-      rowsForFolder(all, "").map((c) => c.title),
-      ["Real chat"],
-    );
+    ]);
+
+    assert.deepEqual(titles(container), ["Real chat"]);
   });
 
-  test("with no folder open the list is everything", async () => {
-    // There is nothing to scope by yet, and the alternative -- showing only the
-    // chats that have no folder -- would greet a first run with an empty list
-    // while the user's real chats sat behind a folder they had not picked yet.
+  test("with no folder open, every project is still listed", async () => {
     const container = await renderList([
       conversation({ title: "Alpha work", project: TONY }),
       conversation({ id: "b", title: "Endpoint notes", project: API }),

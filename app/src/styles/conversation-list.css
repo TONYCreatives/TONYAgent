@@ -560,6 +560,46 @@
 }
 
 /*
+ * A project's name over the chats filed under it.
+ *
+ * A label, not a control: switching project is opening one of the chats below
+ * it, because the core rebinds the folder to the conversation on switch. Small
+ * and muted like the panel's other section labels -- it names a run of rows and
+ * must not compete with their titles.
+ *
+ * The name truncates rather than wraps: it is one line in a 288px panel, and
+ * the full path is on the element's `title`.
+ */
+.chatlist-group-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 4px;
+  padding: 0 8px;
+  color: var(--fg-mute);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.chatlist-group-name:first-child {
+  margin-top: 0;
+}
+
+.chatlist-group-name svg {
+  flex: none;
+}
+
+.chatlist-group-name span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
  * The section label above the project groups.
  *
  * Small, dimmed, and not a control. It names what the groups below it are, which
